@@ -20,6 +20,8 @@ import { CanvasToolbar } from './components/CanvasToolbar';
 import { Canvas2D } from './components/Canvas2D';
 import { RightPanel } from './components/RightPanel';
 import { StatusBar } from './components/StatusBar';
+import { CollapsibleBar, HiddenBarTabs } from './components/CollapsibleBar';
+import { PanelLeftOpen } from 'lucide-react';
 
 // Lazy-load heavy views, modals, and auxiliary controls to optimize initial bundle size
 const View3D = lazy(() => import('./components/View3D').then((m) => ({ default: m.View3D })));
@@ -148,6 +150,10 @@ export default function App() {
 
   // Right Side Panel Open / Collapsed
   const [isRightPanelOpen, setIsRightPanelOpen] = useState<boolean>(true);
+  const [isLeftBarOpen, setIsLeftBarOpen] = useState<boolean>(true);
+  const [isTopBarHidden, setIsTopBarHidden] = useState<boolean>(false);
+  const [isSolarBarHidden, setIsSolarBarHidden] = useState<boolean>(false);
+  const [isToolbarHidden, setIsToolbarHidden] = useState<boolean>(false);
 
   // Apply theme class to document root
   useEffect(() => {
@@ -453,13 +459,36 @@ export default function App() {
     saveHistory();
     sound.playClick();
 
+    // Drop the room in the free spot nearest the centre, so presets don't stack on each other
+    const [w, h] = s;
+    const taken = elements.filter((el) => (el.type === 'room' || el.type === 'pool') && el.x2 !== undefined && el.y2 !== undefined);
+    const isFree = (x: number, y: number) =>
+      taken.every(
+        (el) =>
+          x + w <= Math.min(el.x1, el.x2!) ||
+          x >= Math.max(el.x1, el.x2!) ||
+          y + h <= Math.min(el.y1, el.y2!) ||
+          y >= Math.max(el.y1, el.y2!)
+      );
+    let spot = { x: cx - w / 2, y: cy - h / 2 };
+    let best = Infinity;
+    for (let x = 40; x <= 1200; x += 20) {
+      for (let y = 40; y <= 800; y += 20) {
+        const distance = Math.hypot(x + w / 2 - cx, y + h / 2 - cy);
+        if (distance < best && isFree(x, y)) {
+          best = distance;
+          spot = { x, y };
+        }
+      }
+    }
+
     const newRoom: CanvasElement = {
       id: 'el_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
       type: type === 'pool' ? 'pool' : 'room',
-      x1: cx - s[0] / 2,
-      y1: cy - s[1] / 2,
-      x2: cx + s[0] / 2,
-      y2: cy + s[1] / 2,
+      x1: spot.x,
+      y1: spot.y,
+      x2: spot.x + w,
+      y2: spot.y + h,
       color: currentColor,
       lineWidth: 2,
       layer: activeLayer,
@@ -811,64 +840,106 @@ export default function App() {
       )}
 
       {/* Top Application Bar */}
-      <TopBar
-        mode={appMode}
-        onSetMode={handleSetMode}
-        gestureActive={gestureActive}
-        onToggleGesture={() => setGestureActive(!gestureActive)}
-        onShowGuide={() => setShowGestureGuide(true)}
-        onClear={handleClear}
-        onExportPNG={handleExportPNG}
-        onExportSVG={handleExportSVG}
-        onOpenTemplates={() => setIsTemplatesModalOpen(true)}
-        onOpenAnalysis={() => setIsAnalysisModalOpen(true)}
-        onOpenSettings={() => setIsSettingsModalOpen(true)}
-        onOpenAIGenerator={() => setIsAIGeneratorOpen(true)}
-        onToggleVoice={() => setVoiceActive(!voiceActive)}
-        voiceActive={voiceActive}
-        onOpenPlotSettings={() => setIsPlotModalOpen(true)}
-        onAutoFurnish={handleAutoFurnish}
-        onToggleSolarBar={() => setShowSolarBar(!showSolarBar)}
-        showSolarBar={showSolarBar}
-        projectName={projectMetadata.projectName}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-      />
+      {!isTopBarHidden && (
+        <CollapsibleBar label="Menu bar" onHide={() => setIsTopBarHidden(true)}>
+        <TopBar
+          mode={appMode}
+          onSetMode={handleSetMode}
+          gestureActive={gestureActive}
+          onToggleGesture={() => setGestureActive(!gestureActive)}
+          onShowGuide={() => setShowGestureGuide(true)}
+          onClear={handleClear}
+          onExportPNG={handleExportPNG}
+          onExportSVG={handleExportSVG}
+          onOpenTemplates={() => setIsTemplatesModalOpen(true)}
+          onOpenAnalysis={() => setIsAnalysisModalOpen(true)}
+          onOpenSettings={() => setIsSettingsModalOpen(true)}
+          onOpenAIGenerator={() => setIsAIGeneratorOpen(true)}
+          onToggleVoice={() => setVoiceActive(!voiceActive)}
+          voiceActive={voiceActive}
+          onOpenPlotSettings={() => setIsPlotModalOpen(true)}
+          onAutoFurnish={handleAutoFurnish}
+          onToggleSolarBar={() => {
+              // Re-opens a bar that was hidden with its arrow instead of switching it off
+              if (showSolarBar && isSolarBarHidden) setIsSolarBarHidden(false);
+              else {
+                setShowSolarBar(!showSolarBar);
+                setIsSolarBarHidden(false);
+              }
+            }}
+          showSolarBar={showSolarBar}
+          projectName={projectMetadata.projectName}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        />
+        </CollapsibleBar>
+      )}
 
       {/* Solar & Wind Sunlight Simulation Control Bar */}
-      {showSolarBar && (
+      {showSolarBar && !isSolarBarHidden && (
         <Suspense fallback={null}>
-          <SolarVentilationBar
-            solarState={solarState}
-            onChangeSolarState={setSolarState}
-            northAngleDeg={plotConfig.northAngleDeg}
-          />
+          <CollapsibleBar label="Solar bar" onHide={() => setIsSolarBarHidden(true)}>
+            <SolarVentilationBar
+              solarState={solarState}
+              onChangeSolarState={setSolarState}
+              northAngleDeg={plotConfig.northAngleDeg}
+            />
+          </CollapsibleBar>
         </Suspense>
       )}
 
       {/* Main Studio Workspace */}
       <div className="flex flex-1 overflow-hidden relative">
         {/* Left Tools Palette */}
-        <Sidebar activeTool={currentTool} onSelectTool={setCurrentTool} />
+        {isLeftBarOpen ? (
+          <Sidebar
+            activeTool={currentTool}
+            onSelectTool={setCurrentTool}
+            onHide={() => setIsLeftBarOpen(false)}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              sound.playClick();
+              setIsLeftBarOpen(true);
+            }}
+            className="absolute left-0 top-1/2 -translate-y-1/2 z-30 p-2 rounded-r-lg bg-[#111827] hover:bg-[#1e293b] border border-l-0 border-[#1e293b] text-slate-400 hover:text-[#4fc3f7] shadow-lg cursor-pointer transition-colors"
+            title="Show Drawing Tools"
+            aria-label="Show Drawing Tools"
+          >
+            <PanelLeftOpen className="w-4 h-4" />
+          </button>
+        )}
+
+        <HiddenBarTabs
+          bars={[
+            { label: 'Menu bar', hidden: isTopBarHidden, onShow: () => setIsTopBarHidden(false) },
+            { label: 'Solar bar', hidden: showSolarBar && isSolarBarHidden, onShow: () => setIsSolarBarHidden(false) },
+            { label: 'Toolbar', hidden: appMode !== '3d' && isToolbarHidden, onShow: () => setIsToolbarHidden(false) },
+          ]}
+        />
 
         {/* Center Canvas Area */}
         <div className="flex-1 flex flex-col overflow-hidden relative">
           {/* Canvas Sub-Toolbar */}
-          {appMode !== '3d' && (
-            <CanvasToolbar
-              gridSize={gridSize}
-              onSetGridSize={setGridSize}
-              currentColor={currentColor}
-              onSetColor={setCurrentColor}
-              strokeWidth={strokeWidth}
-              onSetStrokeWidth={setStrokeWidth}
-              snapEnabled={snapEnabled}
-              onToggleSnap={() => setSnapEnabled(!snapEnabled)}
-              showGrid={showGrid}
-              onToggleShowGrid={() => setShowGrid(!showGrid)}
-              onUndo={handleUndo}
-              canUndo={history.length > 0}
-            />
+          {appMode !== '3d' && !isToolbarHidden && (
+            <CollapsibleBar label="Toolbar" onHide={() => setIsToolbarHidden(true)}>
+              <CanvasToolbar
+                gridSize={gridSize}
+                onSetGridSize={setGridSize}
+                currentColor={currentColor}
+                onSetColor={setCurrentColor}
+                strokeWidth={strokeWidth}
+                onSetStrokeWidth={setStrokeWidth}
+                snapEnabled={snapEnabled}
+                onToggleSnap={() => setSnapEnabled(!snapEnabled)}
+                showGrid={showGrid}
+                onToggleShowGrid={() => setShowGrid(!showGrid)}
+                onUndo={handleUndo}
+                canUndo={history.length > 0}
+              />
+            </CollapsibleBar>
           )}
 
           {/* View Container: 2D Canvas or 3D / Walkthrough Mode */}
@@ -897,6 +968,7 @@ export default function App() {
                 currentTool={currentTool}
                 currentColor={currentColor}
                 renderStyle={renderStyle}
+                onSetRenderStyle={setRenderStyle}
                 theme={theme}
                 gridSize={gridSize}
                 strokeWidth={strokeWidth}

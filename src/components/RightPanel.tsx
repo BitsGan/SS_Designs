@@ -43,6 +43,16 @@ const STYLES: { id: RenderStyle; label: string }[] = [
   { id: 'xray', label: 'X-Ray' },
 ];
 
+const QUICK_ROOMS: { type: RoomType; label: string; icon: string }[] = [
+  { type: 'bedroom', label: 'Bedroom', icon: '🛏️' },
+  { type: 'bathroom', label: 'Bathroom', icon: '🚿' },
+  { type: 'kitchen', label: 'Kitchen', icon: '🍳' },
+  { type: 'living', label: 'Living Room', icon: '🛋️' },
+  { type: 'garage', label: 'Garage', icon: '🚗' },
+  { type: 'office', label: 'Office', icon: '💼' },
+  { type: 'pool', label: 'Pool', icon: '🏊' },
+];
+
 const ROOM_PRESETS: { type: RoomType; label: string; icon: string }[] = [
   { type: 'bedroom', label: 'Bedroom (4m × 4m)', icon: '🛏️' },
   { type: 'living', label: 'Great Room (6m × 5m)', icon: '🛋️' },
@@ -137,7 +147,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             sound.playClick();
             onTogglePanel();
           }}
-          className="absolute top-2 right-2 z-30 p-2 rounded-lg bg-[#111827] hover:bg-[#1e293b] border border-[#1e293b] text-slate-400 hover:text-[#4fc3f7] shadow-lg backdrop-blur cursor-pointer transition-colors"
+          className="absolute right-0 top-1/2 -translate-y-1/2 z-30 p-2 rounded-l-lg bg-[#111827] hover:bg-[#1e293b] border border-[#1e293b] text-slate-400 hover:text-[#4fc3f7] shadow-lg backdrop-blur cursor-pointer transition-colors"
           title="Open Properties Panel"
         >
           <PanelRightOpen className="w-4 h-4" />
@@ -244,6 +254,35 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       {/* Tab: Main Inspector */}
       {activeTab === 'inspector' && (
         <>
+          {/* One-click room presets, first so clients see every room they can add */}
+          <div className="p-3">
+            <div className="text-[10px] font-dm-mono uppercase tracking-[1.5px] text-slate-200 font-semibold">
+              {QUICK_ROOMS.length} Room Presets
+            </div>
+            <div className="text-[10px] font-dm-sans text-slate-400 mt-0.5 mb-2">
+              Click a room to add it to your plan
+            </div>
+            <div className="flex flex-col gap-1">
+              {QUICK_ROOMS.map((room) => (
+                <button
+                  key={room.type}
+                  type="button"
+                  onClick={() => onAddPresetRoom(room.type)}
+                  className={`group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-[11px] font-dm-sans text-left transition-colors cursor-pointer ${
+                    selectedElement?.roomType === room.type
+                      ? 'bg-[#1e3a5f] border-[#4fc3f7] text-[#4fc3f7] font-semibold'
+                      : 'bg-[#0d1424] border-[#1e293b] text-slate-200 hover:border-[#4fc3f7]/60 hover:bg-[#15223a]'
+                  }`}
+                  aria-label={`Add ${room.label}`}
+                >
+                  <span aria-hidden="true">{room.icon}</span>
+                  <span className="flex-1">{room.label}</span>
+                  <Plus className="w-3.5 h-3.5 text-slate-500 group-hover:text-[#4fc3f7]" />
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Render Style Section */}
           <div className="p-3">
             <div className="text-[9px] font-dm-mono uppercase tracking-[1.5px] text-slate-400 mb-2 font-semibold">

@@ -439,6 +439,9 @@ export const View3D: React.FC<View3DProps> = ({
     };
 
     window.addEventListener('resize', handleResize);
+    // Hiding a toolbar or panel resizes the view without resizing the window
+    const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+    resizeObserver?.observe(container);
 
     return () => {
       container.removeEventListener('mousedown', handleMouseDown);
@@ -448,6 +451,7 @@ export const View3D: React.FC<View3DProps> = ({
       window.removeEventListener('touchmove', handleTouchMove);
       window.removeEventListener('touchend', handleTouchEnd);
       window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
       if (animFrameIdRef.current) cancelAnimationFrame(animFrameIdRef.current);
       renderer.dispose();
       container.innerHTML = '';

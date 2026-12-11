@@ -4,6 +4,16 @@ import { sound } from '../utils/audio';
 import { ZoomIn, ZoomOut, Maximize2, RotateCw } from 'lucide-react';
 import { MiniMap } from './MiniMap';
 import { calculatePlotEnvelope } from '../utils/setbackUtils';
+import {
+  RENDER_STYLE_OPTIONS,
+  RenderPalette,
+  getPalette,
+  strokeSketchRect,
+  drawFloorPattern,
+  drawGlow,
+  drawPlanDimensions,
+} from '../utils/renderThemes';
+import { useStyleWipe } from '../utils/useStyleWipe';
 
 interface Canvas2DProps {
   elements: CanvasElement[];
@@ -11,6 +21,7 @@ interface Canvas2DProps {
   currentTool: ToolType;
   currentColor: string;
   renderStyle: RenderStyle;
+  onSetRenderStyle?: (style: RenderStyle) => void;
   theme?: 'dark' | 'light';
   gridSize: number;
   strokeWidth: number;
@@ -34,6 +45,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
   currentTool,
   currentColor,
   renderStyle,
+  onSetRenderStyle,
   theme = 'dark',
   gridSize,
   strokeWidth,
@@ -50,6 +62,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const wipeRef = useRef<HTMLDivElement | null>(null);
+  useStyleWipe(canvasRef, wipeRef, `${renderStyle}|${theme}`);
 
   // Pan & Zoom state
   const [zoomLevel, setZoomLevel] = useState<number>(1);
@@ -67,7 +81,6 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
   const dragOffsetRef = useRef<Point>({ x: 0, y: 0 });
   const polyPointsRef = useRef<Point[]>([]);
   const freehandPointsRef = useRef<Point[]>([]);
-  const redrawQueuedRef = useRef(false);
 
   // Utility to calculate snap coordinate
   const snap = useCallback(
@@ -177,6 +190,18 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     ctx.globalAlpha = 1;
   };
 
+  // Rounded rectangle path; ctx.roundRect is missing in older Safari and Firefox
+  const roundedPath = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, radius: number) => {
+    const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  };
+
   // Draw 2D Architectural Furniture Symbols
   const drawFurnitureSymbol = (
     ctx: CanvasRenderingContext2D,
@@ -185,24 +210,33 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     y: number,
     w: number,
     h: number,
-    color: string
+    color: string,
+    palette: RenderPalette
   ) => {
     ctx.save();
+    const body = palette.furnitureFill(type);
+    if (palette.furnitureShadow && type !== 'plant_tree' && type !== 'garden_light' && type !== 'stepping_stones') {
+      ctx.fillStyle = palette.furnitureShadow;
+      const radius = type === 'car' || type === 'suv' ? Math.min(w, h) * 0.28 : 4;
+      roundedPath(ctx, x + 3, y + 3, w, h, radius);
+      ctx.fill();
+    }
     ctx.strokeStyle = color;
-    ctx.fillStyle = 'rgba(167, 139, 250, 0.12)';
-    ctx.lineWidth = 1.5;
+    ctx.fillStyle = body;
+    ctx.lineWidth = 1.2;
 
     switch (type) {
       case 'bed_king':
       case 'bed_single':
         // Bed frame + Pillows + Folded Duvet line
-        ctx.strokeRect(x, y, w, h);
-        ctx.fillRect(x, y, w, h);
+        roundedPath(ctx, x, y, w, h, 4);
+        ctx.fill();
+        ctx.stroke();
         // Headboard
         ctx.fillStyle = color;
-        ctx.fillRect(x, y, w, 4);
+        ctx.fillRect(x + 3, y, w - 6, 3);
         // Pillows
-        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.fillStyle = palette.furnitureDetail;
         ctx.strokeStyle = color;
         if (type === 'bed_king') {
           ctx.fillRect(x + 4, y + 6, (w - 12) / 2, 8);
@@ -224,8 +258,9 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       case 'sofa_l':
       case 'armchair':
         // Sofa base + Armrests + Back cushion
-        ctx.strokeRect(x, y, w, h);
-        ctx.fillRect(x, y, w, h);
+        roundedPath(ctx, x, y, w, h, 5);
+        ctx.fill();
+        ctx.stroke();
         // Backrest
         ctx.strokeRect(x, y, w, 5);
         // Left & Right Armrests
@@ -243,8 +278,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       case 'dining_6p':
       case 'dining_4p':
         // Table top
-        ctx.strokeRect(x + 4, y + 4, w - 8, h - 8);
         ctx.fillRect(x + 4, y + 4, w - 8, h - 8);
+        ctx.strokeRect(x + 4, y + 4, w - 8, h - 8);
         // Top & Bottom Chairs
         const chairsCount = type === 'dining_6p' ? 3 : 2;
         const chairW = (w - 12) / chairsCount;
@@ -256,8 +291,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       case 'kitchen_island':
         // Island counter + Sink basins
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
         // Dual sink
         ctx.strokeRect(x + 6, y + 4, 14, h - 8);
         ctx.strokeRect(x + 22, y + 4, 14, h - 8);
@@ -269,6 +304,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       case 'bathtub':
         // Outer tub box + Oval inner basin + Drain
+        ctx.fillRect(x, y, w, h);
         ctx.strokeRect(x, y, w, h);
         ctx.beginPath();
         ctx.ellipse(x + w / 2, y + h / 2, w / 2 - 3, h / 2 - 3, 0, 0, Math.PI * 2);
@@ -281,6 +317,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       case 'toilet':
         // Cistern tank + Bowl
+        ctx.fillRect(x, y, w, h);
         ctx.strokeRect(x, y, w, 5);
         ctx.beginPath();
         ctx.ellipse(x + w / 2, y + 5 + (h - 5) / 2, w / 2 - 2, (h - 5) / 2, 0, 0, Math.PI * 2);
@@ -295,7 +332,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         ctx.lineTo(x + w, y + h);
         ctx.moveTo(x + w, y);
         ctx.lineTo(x, y + h);
-        ctx.strokeStyle = 'rgba(167, 139, 250, 0.4)';
+        ctx.strokeStyle = color;
         ctx.stroke();
         // Central drain
         ctx.beginPath();
@@ -307,11 +344,14 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       case 'car':
       case 'suv':
         // Vehicle chassis, hood, windshield, wheels
-        ctx.strokeRect(x, y, w, h);
-        ctx.fillRect(x, y, w, h);
-        // Windshields
-        ctx.strokeRect(x + 3, y + h * 0.22, w - 6, h * 0.16);
-        ctx.strokeRect(x + 3, y + h * 0.68, w - 6, h * 0.12);
+        roundedPath(ctx, x, y, w, h, Math.min(w, h) * 0.28);
+        ctx.fill();
+        ctx.stroke();
+        // Windshield, roof, rear window
+        [[0.2, 0.16], [0.41, 0.24], [0.7, 0.14]].forEach(([top, height]) => {
+          roundedPath(ctx, x + w * 0.14, y + h * top, w * 0.72, h * height, 5);
+          ctx.stroke();
+        });
         // Wheels
         ctx.fillStyle = '#1e293b';
         ctx.fillRect(x - 2, y + h * 0.15, 3, h * 0.15);
@@ -336,8 +376,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       case 'wardrobe':
         // Wardrobe closet with sliding door tracks and clothes hanger rail
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
         ctx.beginPath();
         ctx.moveTo(x + w / 2, y);
         ctx.lineTo(x + w / 2, y + h);
@@ -355,17 +395,17 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       case 'coffee_table':
         // Rounded coffee table top with lower shelf / frame
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
         ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
         ctx.strokeRect(x + w / 2 - 4, y + h / 2 - 3, 8, 6);
         break;
 
       case 'tv_unit':
         // Media console cabinet + TV screen stand
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
-        ctx.fillStyle = '#0f172a';
+        ctx.strokeRect(x, y, w, h);
+        ctx.fillStyle = palette.furnitureDetail;
         ctx.fillRect(x + 4, y + 2, w - 8, 3);
         ctx.strokeRect(x + 4, y + 2, w - 8, 3);
         ctx.fillRect(x + w / 2 - 4, y + 5, 8, 2);
@@ -373,8 +413,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       case 'stove':
         // 4-burner cooktop with control knobs
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
         const bRad = Math.min(w, h) * 0.16;
         [
           [x + w * 0.3, y + h * 0.35],
@@ -394,8 +434,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       case 'fridge':
         // French-door double refrigerator
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
         ctx.beginPath();
         ctx.moveTo(x + w / 2, y);
         ctx.lineTo(x + w / 2, y + h);
@@ -407,8 +447,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       case 'vanity':
         // Bathroom vanity with oval undermount basin & faucet
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
         ctx.beginPath();
         ctx.ellipse(x + w / 2, y + h / 2, w * 0.32, h * 0.32, 0, 0, Math.PI * 2);
         ctx.stroke();
@@ -420,8 +460,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       case 'desk':
         // Executive desk + Task chair + Computer
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
         ctx.strokeRect(x + w / 2 - 6, y + 3, 12, 6);
         ctx.beginPath();
         ctx.arc(x + w / 2, y + h + 6, 6, 0, Math.PI * 2);
@@ -430,8 +470,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       case 'meeting_table':
         // Conference boardroom table + 6 chairs
-        ctx.strokeRect(x + 4, y + 4, w - 8, h - 8);
         ctx.fillRect(x + 4, y + 4, w - 8, h - 8);
+        ctx.strokeRect(x + 4, y + 4, w - 8, h - 8);
         ctx.strokeRect(x + w * 0.3, y + h / 2 - 2, w * 0.4, 4);
         const mChairs = 3;
         const mcW = (w - 16) / mChairs;
@@ -443,15 +483,15 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       case 'sun_lounger':
         // Slatted pool lounger with headrest
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
         for (let ly = y + 4; ly < y + h; ly += 5) {
           ctx.beginPath();
           ctx.moveTo(x, ly);
           ctx.lineTo(x + w, ly);
           ctx.stroke();
         }
-        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.fillStyle = palette.furnitureDetail;
         ctx.fillRect(x + 2, y + 2, w - 4, 6);
         break;
 
@@ -459,8 +499,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         // 4 Timber corner posts + Cross-hatched timber lattice rafters
         ctx.strokeStyle = '#9a3412';
         ctx.fillStyle = 'rgba(154, 52, 18, 0.15)';
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
         // Corner posts
         const postS = 4;
         ctx.fillStyle = '#7c2d12';
@@ -507,8 +547,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         // Organic raised mulch bed + Flower cluster blossoms
         ctx.strokeStyle = '#15803d';
         ctx.fillStyle = 'rgba(21, 128, 61, 0.3)';
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
         // Flower dots
         const petals = ['#e11d48', '#f59e0b', '#a855f7', '#38bdf8'];
         for (let fx = x + 6; fx < x + w - 4; fx += 8) {
@@ -607,8 +647,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
       default:
         // Generic Furniture Block
-        ctx.strokeRect(x, y, w, h);
         ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
         break;
     }
 
@@ -622,65 +662,47 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const palette = getPalette(renderStyle, theme === 'light' ? 'light' : 'dark');
+    // All drawing is in CSS pixels; the backing store is scaled for sharp HiDPI output
+    const dpr = canvas.width / (canvas.clientWidth || canvas.width || 1);
+    const viewW = canvas.width / dpr;
+    const viewH = canvas.height / dpr;
 
-    // Apply Style Canvas Background (light theme forces white paper look)
-    if (theme === 'light') {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    } else if (renderStyle === 'blueprint') {
-      ctx.fillStyle = '#0a1931';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    } else if (renderStyle === 'realistic') {
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    } else if (renderStyle === 'night') {
-      ctx.fillStyle = '#050711';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    } else if (renderStyle === 'xray') {
-      ctx.fillStyle = '#020b14';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    } else if (renderStyle === 'sketch') {
-      ctx.fillStyle = '#181b22';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    } else {
-      ctx.fillStyle = '#0b0f19';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    }
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = palette.background;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    const reach = Math.hypot(viewW, viewH) / 2;
+    const vignette = ctx.createRadialGradient(viewW / 2, viewH / 2, reach * 0.4, viewW / 2, viewH / 2, reach);
+    vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vignette.addColorStop(1, palette.vignette);
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, viewW, viewH);
 
     // Apply Pan & Zoom Transformation
     ctx.translate(panOffset.x, panOffset.y);
     ctx.scale(zoomLevel, zoomLevel);
 
-    // Draw Grid
+    // Draw Grid: only the visible lines, as a single path
     if (showGrid) {
       ctx.save();
-      const gridW = 3000;
-      const gridH = 2000;
-      ctx.strokeStyle =
-        theme === 'light'
-          ? 'rgba(15, 23, 42, 0.12)'
-          : renderStyle === 'blueprint'
-          ? 'rgba(79, 195, 247, 0.12)'
-          : renderStyle === 'night'
-          ? 'rgba(139, 92, 246, 0.1)'
-          : 'rgba(255, 255, 255, 0.05)';
-      ctx.lineWidth = 0.5 / zoomLevel;
-
-      for (let x = -gridW; x <= gridW; x += gridSize) {
-        ctx.beginPath();
-        ctx.moveTo(x, -gridH);
-        ctx.lineTo(x, gridH);
-        ctx.stroke();
+      const left = -panOffset.x / zoomLevel;
+      const top = -panOffset.y / zoomLevel;
+      const right = left + viewW / zoomLevel;
+      const bottom = top + viewH / zoomLevel;
+      ctx.strokeStyle = palette.grid;
+      ctx.lineWidth = 1 / zoomLevel;
+      ctx.beginPath();
+      for (let x = Math.floor(left / gridSize) * gridSize; x <= right; x += gridSize) {
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, bottom);
       }
-      for (let y = -gridH; y <= gridH; y += gridSize) {
-        ctx.beginPath();
-        ctx.moveTo(-gridW, y);
-        ctx.lineTo(gridW, y);
-        ctx.stroke();
+      for (let y = Math.floor(top / gridSize) * gridSize; y <= bottom; y += gridSize) {
+        ctx.moveTo(left, y);
+        ctx.lineTo(right, y);
       }
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -772,18 +794,25 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       ctx.restore();
     }
 
-    // Render Canvas Elements
-    elements.forEach((el) => {
-      const layer = layers.find((l) => l.id === el.layer);
-      if (layer && layer.visible === false) return;
+    // Render Canvas Elements: floors first so opaque rooms never cover their contents
+    const isVisible = (el: CanvasElement) => layers.find((l) => l.id === el.layer)?.visible !== false;
+    const visible = elements.filter(isVisible);
+    const rooms = visible.filter((el) => el.type === 'room' && el.x2 !== undefined && el.y2 !== undefined);
+    const rank = (el: CanvasElement) => (el.type === 'room' ? 0 : el.type === 'pool' ? 1 : 2);
+    const roomAt = (x: number, y: number) =>
+      rooms.find((r) => {
+        const b = getBounds(r);
+        return b && x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4;
+      });
 
+    [...visible].sort((a, b) => rank(a) - rank(b)).forEach((el) => {
       const isSel = el.id === selectedElementId;
       ctx.save();
 
       // Wall / Line Width & Colors
       ctx.lineWidth = el.lineWidth || strokeWidth;
-      ctx.strokeStyle = isSel ? '#f59e0b' : el.color || currentColor;
-      ctx.fillStyle = isSel ? 'rgba(245, 158, 11, 0.15)' : 'rgba(79, 195, 247, 0.08)';
+      ctx.strokeStyle = isSel ? '#f59e0b' : palette.furnitureStroke;
+      ctx.fillStyle = isSel ? 'rgba(245, 158, 11, 0.15)' : palette.furnitureFill();
 
       if (el.type === 'room' && el.x2 !== undefined && el.y2 !== undefined) {
         const rx = Math.min(el.x1, el.x2);
@@ -792,43 +821,36 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         const rh = Math.abs(el.y2 - el.y1);
 
         // Floor fill
+        ctx.fillStyle = palette.roomFill(el.roomType);
         ctx.fillRect(rx, ry, rw, rh);
-
-        // Realistic floor material texture
-        if (renderStyle === 'realistic') {
-          if (el.roomType === 'bedroom' || el.roomType === 'living') {
-            // Wood planks
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
-            ctx.lineWidth = 0.5;
-            for (let px = rx; px < rx + rw; px += 10) {
-              ctx.beginPath();
-              ctx.moveTo(px, ry);
-              ctx.lineTo(px, ry + rh);
-              ctx.stroke();
-            }
-          } else if (el.roomType === 'bathroom' || el.roomType === 'kitchen') {
-            // Tile grid
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
-            ctx.lineWidth = 0.5;
-            for (let px = rx; px < rx + rw; px += 12) {
-              ctx.beginPath();
-              ctx.moveTo(px, ry);
-              ctx.lineTo(px, ry + rh);
-              ctx.stroke();
-            }
-            for (let py = ry; py < ry + rh; py += 12) {
-              ctx.beginPath();
-              ctx.moveTo(rx, py);
-              ctx.lineTo(rx + rw, py);
-              ctx.stroke();
-            }
-          }
+        if (palette.floorLines) {
+          drawFloorPattern(ctx, el.roomType, rx, ry, rw, rh, palette.floorLines);
+        }
+        if (palette.glow && el.roomType !== 'garage') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(rx, ry, rw, rh);
+          ctx.clip();
+          drawGlow(ctx, rx + rw / 2, ry + rh / 2, Math.max(rw, rh) * 0.6, 0.22);
+          ctx.restore();
+        }
+        if (isSel) {
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.15)';
+          ctx.fillRect(rx, ry, rw, rh);
         }
 
-        // Perimeter Walls
-        ctx.strokeStyle = el.isSetbackViolated ? '#ef4444' : isSel ? '#f59e0b' : '#4fc3f7';
-        ctx.lineWidth = 3;
+        // Perimeter Walls: outline band with a filled core
+        const edge = el.isSetbackViolated ? '#ef4444' : isSel ? '#f59e0b' : palette.wallStroke;
+        ctx.strokeStyle = edge;
+        ctx.lineWidth = palette.wallWidth;
         ctx.strokeRect(rx, ry, rw, rh);
+        ctx.strokeStyle = palette.wallFill;
+        ctx.lineWidth = palette.wallWidth - 2.4;
+        ctx.strokeRect(rx, ry, rw, rh);
+        if (palette.sketchy) {
+          const half = palette.wallWidth / 2;
+          strokeSketchRect(ctx, rx - half, ry - half, rw + half * 2, rh + half * 2, el.id, edge);
+        }
 
         // Highlight Setback Encroachment
         if (el.isSetbackViolated) {
@@ -842,39 +864,37 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
           ctx.fillRect(rx + rw / 2 - 50, ry + rh / 2 + 18, 100, 14);
           ctx.fillStyle = '#ffffff';
           ctx.font = 'bold 8px "DM Sans", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
           ctx.fillText(`⚠️ SETBACK +${el.setbackViolationAmountM || 0.5}m`, rx + rw / 2, ry + rh / 2 + 25);
         }
 
-        // Blueprint Wall Hatching
-        if (renderStyle === 'blueprint') {
-          drawHatchLines(ctx, rx, ry, rx + rw, ry + 4, '#4fc3f7', 0.4, 6);
-          drawHatchLines(ctx, rx, ry + rh - 4, rx + rw, ry + rh, '#4fc3f7', 0.4, 6);
-        }
-
-        // Room Labels & Area Calculation
+        // Room Labels & Area Calculation (bottom-left, clear of furniture)
         const areaM2 = Math.round((rw * 0.05) * (rh * 0.05) * 10) / 10;
         const areaSqFt = Math.round(areaM2 * 10.7639);
 
-        ctx.fillStyle = isSel ? '#b45309' : theme === 'light' ? '#1e293b' : '#e2e8f0';
-        ctx.font = 'bold 11px "DM Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(el.label || el.roomType?.toUpperCase() || 'ROOM', rx + rw / 2, ry + rh / 2 - 8);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = isSel ? '#b45309' : palette.label;
+        ctx.font = '10px "DM Mono", monospace';
+        ctx.fillText((el.label || el.roomType || 'ROOM').toUpperCase(), rx + 9, ry + rh - 19);
 
-        // Area badge
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.8)';
-        ctx.font = '9px "DM Sans", sans-serif';
-        ctx.fillText(`${areaM2} m² · ${areaSqFt} sq ft`, rx + rw / 2, ry + rh / 2 + 8);
-
-        // Metric Dimension tags on sides
-        ctx.fillStyle = theme === 'light' ? 'rgba(2, 132, 199, 0.85)' : 'rgba(79, 195, 247, 0.7)';
+        ctx.fillStyle = palette.subLabel;
         ctx.font = '8px "DM Mono", monospace';
-        ctx.fillText(`${Math.round(rw * 0.05 * 10) / 10}m`, rx + rw / 2, ry - 6);
-        ctx.save();
-        ctx.translate(rx - 8, ry + rh / 2);
-        ctx.rotate(-Math.PI / 2);
-        ctx.fillText(`${Math.round(rh * 0.05 * 10) / 10}m`, 0, 0);
-        ctx.restore();
+        ctx.fillText(rw > 110 ? `${areaM2} m² · ${areaSqFt} sq ft` : `${areaM2} m²`, rx + 9, ry + rh - 8);
+
+        // Side dimensions for the selected room; the whole plan is dimensioned separately
+        if (isSel) {
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#f59e0b';
+          ctx.fillText(`${Math.round(rw * 0.05 * 10) / 10}m`, rx + rw / 2, ry - 9);
+          ctx.save();
+          ctx.translate(rx - 10, ry + rh / 2);
+          ctx.rotate(-Math.PI / 2);
+          ctx.fillText(`${Math.round(rh * 0.05 * 10) / 10}m`, 0, 0);
+          ctx.restore();
+        }
       } else if (el.type === 'pool' && el.x2 !== undefined && el.y2 !== undefined) {
         const rx = Math.min(el.x1, el.x2);
         const ry = Math.min(el.y1, el.y2);
@@ -902,67 +922,45 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         ctx.textAlign = 'center';
         ctx.fillText(el.label || 'SWIMMING POOL', rx + rw / 2, ry + rh / 2);
       } else if (el.type === 'wall' && el.x2 !== undefined && el.y2 !== undefined) {
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = isSel ? '#f59e0b' : '#f59e0b';
         ctx.beginPath();
         ctx.moveTo(el.x1, el.y1);
         ctx.lineTo(el.x2, el.y2);
+        ctx.lineWidth = palette.wallWidth;
+        ctx.strokeStyle = isSel ? '#f59e0b' : palette.wallStroke;
+        ctx.stroke();
+        ctx.lineWidth = palette.wallWidth - 2.4;
+        ctx.strokeStyle = palette.wallFill;
         ctx.stroke();
       } else if (el.type === 'door' && el.x2 !== undefined && el.y2 !== undefined) {
         const dx = el.x2 - el.x1;
         const dy = el.y2 - el.y1;
         const len = Math.max(12, Math.hypot(dx, dy));
         const angle = Math.atan2(dy, dx);
-        const perpX = -Math.sin(angle) * 4;
-        const perpY = Math.cos(angle) * 4;
+        const under = roomAt((el.x1 + el.x2) / 2, (el.y1 + el.y2) / 2);
 
         ctx.save();
         ctx.translate(el.x1, el.y1);
         ctx.rotate(angle);
 
-        // Jamb ticks at (0, 0) and (len, 0)
-        ctx.strokeStyle = isSel ? '#f59e0b' : '#94a3b8';
-        ctx.lineWidth = 3;
+        // Opening cut into the wall
+        const gap = palette.wallWidth + 2;
+        ctx.fillStyle = palette.background;
+        ctx.fillRect(0, -gap / 2, len, gap);
+        ctx.fillStyle = palette.roomFill(under?.roomType);
+        ctx.fillRect(0, -gap / 2, len, gap);
+
+        // Door leaf, plus swing arc when open
+        ctx.strokeStyle = isSel ? '#f59e0b' : palette.door;
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(0, -6);
-        ctx.lineTo(0, 6);
-        ctx.moveTo(len, -6);
-        ctx.lineTo(len, 6);
-        ctx.stroke();
-
-        // Door Leaf Slab (Open vs Closed)
-        const isDoorOpen = el.isOpen !== false;
-        ctx.fillStyle = isSel ? '#f59e0b' : '#b45309';
-        ctx.strokeStyle = isSel ? '#fbbf24' : '#78350f';
-        ctx.lineWidth = 1.5;
-
-        if (isDoorOpen) {
-          ctx.fillRect(0, -len, 4, len);
-          ctx.strokeRect(0, -len, 4, len);
-
-          // Brass Door Handle knob
-          ctx.fillStyle = '#d4af37';
-          ctx.beginPath();
-          ctx.arc(6, -len + 6, 2.5, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Dashed Quarter-Circle Swing Arc
-          ctx.beginPath();
+        if (el.isOpen !== false) {
+          ctx.moveTo(0, 0);
+          ctx.lineTo(0, -len);
           ctx.arc(0, 0, len, -Math.PI / 2, 0, false);
-          ctx.strokeStyle = isSel ? 'rgba(245, 158, 11, 0.6)' : 'rgba(245, 158, 11, 0.4)';
-          ctx.lineWidth = 1.2;
-          ctx.setLineDash([3, 3]);
-          ctx.stroke();
-          ctx.setLineDash([]);
         } else {
-          // Closed Door Slab Flush with Wall
-          ctx.fillRect(0, -2, len, 4);
-          ctx.strokeRect(0, -2, len, 4);
-          ctx.fillStyle = '#d4af37';
-          ctx.beginPath();
-          ctx.arc(len - 6, 0, 2.5, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.rect(0, -2, len, 4);
         }
+        ctx.stroke();
 
         ctx.restore();
       } else if (el.type === 'window' && el.x2 !== undefined && el.y2 !== undefined) {
@@ -975,31 +973,17 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         ctx.translate(el.x1, el.y1);
         ctx.rotate(angle);
 
-        // Outer Window Sill & Glass Box
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
-        ctx.fillRect(0, -4, len, 8);
-
-        // Window Frame Sill Line
-        ctx.strokeStyle = isSel ? '#f59e0b' : '#334155';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(-2, -5, len + 4, 10);
-
-        // End Jamb Blocks
-        ctx.fillStyle = isSel ? '#f59e0b' : '#64748b';
-        ctx.fillRect(0, -5, 3, 10);
-        ctx.fillRect(len - 3, -5, 3, 10);
-
-        // Center Mullion
-        ctx.fillRect(len / 2 - 1.5, -5, 3, 10);
-
-        // Double Glazing Parallel Glass Lines
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.2;
+        if (palette.glow) {
+          drawGlow(ctx, len / 2, 0, Math.min(45, len), 0.5);
+        }
+        ctx.fillStyle = palette.windowFill;
+        ctx.fillRect(0, -3.5, len, 7);
+        ctx.strokeStyle = isSel ? '#f59e0b' : palette.windowStroke;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(0, -3.5, len, 7);
         ctx.beginPath();
-        ctx.moveTo(3, -1.5);
-        ctx.lineTo(len - 3, -1.5);
-        ctx.moveTo(3, 1.5);
-        ctx.lineTo(len - 3, 1.5);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(len, 0);
         ctx.stroke();
 
         ctx.restore();
@@ -1008,7 +992,9 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         const fy = Math.min(el.y1, el.y2);
         const fw = Math.abs(el.x2 - el.x1);
         const fh = Math.abs(el.y2 - el.y1);
-        drawFurnitureSymbol(ctx, el.furnitureType, fx, fy, fw, fh, isSel ? '#f59e0b' : '#a78bfa');
+        const stroke = isSel ? '#f59e0b' : palette.furnitureStroke;
+        drawFurnitureSymbol(ctx, el.furnitureType, fx, fy, fw, fh, stroke, palette);
+        if (palette.sketchy) strokeSketchRect(ctx, fx, fy, fw, fh, el.id, stroke);
       } else if (el.type === 'stair' && el.x2 !== undefined && el.y2 !== undefined) {
         const sx = Math.min(el.x1, el.x2);
         const sy = Math.min(el.y1, el.y2);
@@ -1052,7 +1038,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         ctx.textAlign = 'center';
         ctx.fillText(`${distM}m`, (el.x1 + el.x2) / 2, (el.y1 + el.y2) / 2 - 4);
       } else if (el.type === 'text' && el.label) {
-        ctx.fillStyle = el.color || '#e2e8f0';
+        ctx.fillStyle = renderStyle === 'sketch' || theme === 'light' ? palette.label : el.color || palette.label;
         ctx.font = '12px "DM Sans", sans-serif';
         ctx.fillText(el.label, el.x1, el.y1);
       }
@@ -1084,17 +1070,19 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       ctx.restore();
     });
 
+    drawPlanDimensions(ctx, rooms, palette.dimension);
+
     // Draw Dynamic Compass Rose & Scale Bar in Bottom Left
     ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0); // screen coords
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // screen coords
 
     // Scale Rule (e.g. 5 meters = 100px * zoomLevel)
     const scalePx = 100 * zoomLevel;
     const scaleMeters = 5;
     const scaleX = 20;
-    const scaleY = canvas.height - 24;
+    const scaleY = viewH - 24;
 
-    ctx.strokeStyle = '#4fc3f7';
+    ctx.strokeStyle = palette.dimension;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(scaleX, scaleY);
@@ -1107,7 +1095,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     ctx.lineTo(scaleX + scalePx, scaleY + 4);
     ctx.stroke();
 
-    ctx.fillStyle = '#4fc3f7';
+    ctx.fillStyle = palette.dimension;
     ctx.font = '9px "DM Mono", monospace';
     ctx.textAlign = 'left';
     ctx.fillText(`0`, scaleX - 2, scaleY - 6);
@@ -1127,36 +1115,49 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     currentColor,
     layers,
     theme,
+    plotConfig,
   ]);
 
-  // Request Animation Frame Redraw
+  // Request Animation Frame Redraw (cancelling any stale frame so the latest state always wins)
+  const renderRef = useRef(render);
   useEffect(() => {
-    if (!redrawQueuedRef.current) {
-      redrawQueuedRef.current = true;
-      requestAnimationFrame(() => {
-        render();
-        redrawQueuedRef.current = false;
-      });
-    }
+    renderRef.current = render;
+    const frame = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(frame);
   }, [render]);
 
-  // Resize canvas when container dimensions change
+  // Resize the backing store only when the container or pixel ratio actually changes
   useEffect(() => {
+    const container = containerRef.current;
     const handleResize = () => {
-      if (!containerRef.current || !canvasRef.current) return;
-      canvasRef.current.width = containerRef.current.clientWidth;
-      canvasRef.current.height = containerRef.current.clientHeight;
-      render();
+      const canvas = canvasRef.current;
+      if (!container || !canvas) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.round(container.clientWidth * dpr);
+      const h = Math.round(container.clientHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      renderRef.current();
     };
     handleResize();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+    if (container) observer?.observe(container);
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [render]);
+    // Canvas text doesn't repaint by itself when web fonts finish loading
+    document.fonts?.ready.then(() => renderRef.current());
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', handleResize);
+    };
+  }, []);
 
   // Wheel Zoom (centered at mouse pointer)
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+  const handleWheel = (e: WheelEvent) => {
     e.preventDefault();
-    const rect = e.currentTarget.getBoundingClientRect();
+    if (!canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
     const mouseX = e.clientX - rect.left;
     const mouseY = e.clientY - rect.top;
 
@@ -1170,6 +1171,17 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     setZoomLevel(newZoom);
     setPanOffset({ x: newPanX, y: newPanY });
   };
+
+  // React registers wheel listeners as passive, which blocks preventDefault, so attach natively
+  const wheelRef = useRef(handleWheel);
+  wheelRef.current = handleWheel;
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const listener = (e: WheelEvent) => wheelRef.current(e);
+    canvas.addEventListener('wheel', listener, { passive: false });
+    return () => canvas.removeEventListener('wheel', listener);
+  }, []);
 
   // Mouse Down Event Handler
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1355,9 +1367,46 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
-        onWheel={handleWheel}
         className="w-full h-full block cursor-crosshair"
       />
+      {/* Style-change wipe overlay (see useStyleWipe) */}
+      <div
+        ref={wipeRef}
+        aria-hidden="true"
+        className="absolute inset-0 overflow-hidden pointer-events-none"
+        style={{ display: 'none' }}
+      >
+        <div className="absolute inset-0 overflow-hidden will-change-transform">
+          <canvas className="block w-full h-full will-change-transform" />
+        </div>
+        <div className="absolute inset-0 will-change-transform">
+          <div className="absolute inset-y-0 right-full w-[3%] min-w-6 bg-gradient-to-r from-white/0 to-white/35" />
+        </div>
+      </div>
+
+      {/* Render style switcher */}
+      {onSetRenderStyle && (
+        <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-20 flex flex-wrap justify-center gap-1.5 w-max max-w-[max(14rem,calc(100%-22rem))] select-none">
+          {RENDER_STYLE_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={renderStyle === option.id}
+              onClick={() => {
+                sound.playClick();
+                onSetRenderStyle(option.id);
+              }}
+              className={`px-3.5 py-1.5 rounded-full border text-[11px] font-dm-sans font-medium whitespace-nowrap shadow-lg transition-colors duration-200 cursor-pointer ${
+                renderStyle === option.id
+                  ? 'bg-[#4cc0ee] border-[#4cc0ee] text-[#08111f]'
+                  : 'bg-[#0f1626]/95 border-[#22304d] text-slate-400 hover:text-slate-100 hover:border-[#3b5278]'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Floating Canvas Navigation Bar */}
       <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5 bg-[#111827]/90 border border-[#1e293b] p-1 rounded-lg shadow-lg backdrop-blur select-none">
@@ -1391,11 +1440,11 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
           elements={elements}
           viewOffset={panOffset}
           zoomLevel={zoomLevel}
-          canvasWidth={canvasRef.current?.width || 800}
-          canvasHeight={canvasRef.current?.height || 500}
+          canvasWidth={canvasRef.current?.clientWidth || 800}
+          canvasHeight={canvasRef.current?.clientHeight || 500}
           onNavigate={(wx, wy) => {
-            const cw = canvasRef.current?.width || 800;
-            const ch = canvasRef.current?.height || 500;
+            const cw = canvasRef.current?.clientWidth || 800;
+            const ch = canvasRef.current?.clientHeight || 500;
             setPanOffset({
               x: cw / 2 - wx * zoomLevel,
               y: ch / 2 - wy * zoomLevel,

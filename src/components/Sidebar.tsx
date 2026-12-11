@@ -18,11 +18,13 @@ import {
   SquareStack,
   Waves,
   Spline,
+  PanelLeftClose,
 } from 'lucide-react';
 
 interface SidebarProps {
   activeTool: ToolType;
   onSelectTool: (tool: ToolType) => void;
+  onHide: () => void;
 }
 
 interface ToolDef {
@@ -52,7 +54,7 @@ const TOOLS: ToolDef[] = [
   { id: 'pool', label: 'Pool / Water Feature', shortLabel: 'POOL', shortcut: '', icon: Waves },
 ];
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTool, onSelectTool }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ activeTool, onSelectTool, onHide }) => {
   const handleClick = (id: ToolType) => {
     sound.playClick();
     onSelectTool(id);
@@ -60,6 +62,19 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTool, onSelectTool }) =>
 
   return (
     <aside className="w-[56px] bg-[#111827] border-r border-[#1e293b] flex flex-col items-center py-2 gap-1 shrink-0 overflow-y-auto custom-scrollbar select-none z-20">
+      <button
+        type="button"
+        onClick={() => {
+          sound.playClick();
+          onHide();
+        }}
+        className="w-10 h-7 shrink-0 rounded-lg flex items-center justify-center text-slate-400 hover:bg-[#1e293b] hover:text-[#4fc3f7] cursor-pointer transition-colors"
+        title="Hide Drawing Tools"
+        aria-label="Hide Drawing Tools"
+      >
+        <PanelLeftClose className="w-4 h-4" />
+      </button>
+
       {TOOLS.map((tool, index) => {
         const Icon = tool.icon;
         const isActive = activeTool === tool.id;
