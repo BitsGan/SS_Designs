@@ -1163,7 +1163,8 @@ export default function App() {
                   autoRotate={autoRotate}
                   isWalkthrough={isWalkthrough}
                   onToggleWalkthrough={() => setIsWalkthrough(!isWalkthrough)}
-                  renderMode={renderStyle === 'blueprint' ? 'holographic' : 'realistic'}
+                  renderStyle={renderStyle}
+                  onSetRenderStyle={setRenderStyle}
                   solarState={solarState}
                   plotConfig={plotConfig}
                   onToggleInteractiveState={handleToggleInteractiveState}
