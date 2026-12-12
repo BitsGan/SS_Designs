@@ -73,6 +73,8 @@ export const View3D: React.FC<View3DProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const animFrameIdRef = useRef<number | null>(null);
   const currentRotYRef = useRef((rotY * Math.PI) / 180);
+  const wheelScaleRef = useRef<number>(1);
+  const walkFovRef = useRef<number>(65);
 
   // First-Person Walkthrough State
   const playerPosRef = useRef({ x: 0, y: 1.68, z: 2.0 }); // 1.68m eye level
@@ -366,6 +368,20 @@ export const View3D: React.FC<View3DProps> = ({
       isDraggingRef.current = false;
     };
 
+    // Mouse wheel zoom: scroll up to zoom in, down to zoom out
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY; // Firefox can report lines
+      const factor = Math.exp(delta * 0.001);
+      if (isWalkthrough) {
+        // Walking: zoom the lens so the player stays in place
+        walkFovRef.current = Math.min(90, Math.max(25, walkFovRef.current * factor));
+      } else {
+        wheelScaleRef.current = Math.min(2.5, Math.max(0.35, wheelScaleRef.current * factor));
+      }
+    };
+    container.addEventListener('wheel', handleWheel, { passive: false });
+
     container.addEventListener('mousedown', handleMouseDown);
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
@@ -414,7 +430,7 @@ export const View3D: React.FC<View3DProps> = ({
 
         const radX = (rotX * Math.PI) / 180;
         const rY = currentRotYRef.current;
-        const z = zoom || 8;
+        const z = (zoom || 8) * wheelScaleRef.current;
 
         camera.position.set(
           Math.sin(rY) * z * 1.2,
@@ -422,6 +438,11 @@ export const View3D: React.FC<View3DProps> = ({
           Math.cos(rY) * z * 1.2
         );
         camera.lookAt(0, 1, 0);
+      }
+
+      if (isWalkthrough && camera.fov !== walkFovRef.current) {
+        camera.fov = walkFovRef.current;
+        camera.updateProjectionMatrix();
       }
 
       renderer.render(scene, camera);
@@ -444,6 +465,7 @@ export const View3D: React.FC<View3DProps> = ({
     resizeObserver?.observe(container);
 
     return () => {
+      container.removeEventListener('wheel', handleWheel);
       container.removeEventListener('mousedown', handleMouseDown);
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
