@@ -505,7 +505,7 @@ export const View3D: React.FC<View3DProps> = ({
 
       {/* Render style switcher */}
       {onSetRenderStyle && (
-        <div className={`absolute ${isWalkthrough ? 'bottom-20' : 'bottom-4'} left-1/2 -translate-x-1/2 z-20 flex flex-wrap justify-center gap-1.5 w-max max-w-[calc(100%-2rem)] select-none`}>
+        <div className="absolute bottom-4 left-4 z-20 flex flex-col items-stretch gap-1.5 select-none">
           {RENDER_STYLE_OPTIONS.map((option) => (
             <button
               key={option.id}
