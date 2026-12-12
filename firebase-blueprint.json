@@ -1,0 +1,151 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Publicly scoped studio identity metadata for an authenticated architect or designer (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserPrivateAccount": {
+      "title": "UserPrivateAccount",
+      "description": "Private PII account record isolated under users/{userId}/private/info.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["password", "google.com"],
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "provider", "createdAt", "updatedAt"]
+    },
+    "FloorPlanProject": {
+      "title": "FloorPlanProject",
+      "description": "Saved architectural CAD floor plan project owned by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "clientName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "architectName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "scale": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "unit": {
+          "type": "string",
+          "enum": ["metric", "imperial"],
+          "maxLength": 16
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "elements": {
+          "type": "array",
+          "description": "Native list of CAD elements (max 500)."
+        },
+        "layers": {
+          "type": "array",
+          "description": "Native list of CAD layers (max 30)."
+        },
+        "plotConfig": {
+          "type": "object",
+          "description": "Plot dimensions, setbacks, road frontage, and true north."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "projectName",
+        "unit",
+        "elements",
+        "layers",
+        "plotConfig",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "User studio display profile without PII."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateAccount" },
+      "description": "Isolated PII document (info) strictly readable/writable by the owning user."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/FloorPlanProject" },
+      "description": "User-owned architectural floor plan projects."
+    }
+  }
+}

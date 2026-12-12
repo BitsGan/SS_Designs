@@ -81,10 +81,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ canvasSnapshot, onExec
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
-      if (data.error) {
-        throw new Error(data.error);
+      if (!response.ok || data.error) {
+        throw new Error(data?.error || 'AI service could not process your request.');
       }
 
       const rawText = data.text || "I've analyzed your layout. Let me know what specific changes you'd like to make.";
@@ -139,39 +139,100 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ canvasSnapshot, onExec
     ]);
   };
 
-  const renderFormattedMessage = (content: string) => {
-    let formatted = content
-      .replace(/^### (.*$)/gim, '<div class="font-bold text-indigo-300 text-xs mt-1 mb-1 border-b border-indigo-500/20 pb-0.5">$1</div>')
-      .replace(/^## (.*$)/gim, '<div class="font-bold text-indigo-200 text-sm mt-1 mb-1">$1</div>')
-      .replace(/\*\*(.*?)\*\*/g, '<strong class="text-indigo-200 font-semibold">$1</strong>')
-      .replace(/\*(.*?)\*/g, '<em class="text-slate-300">$1</em>')
-      .replace(/^\s*-\s+(.*$)/gim, '<div class="flex items-start gap-1.5 my-0.5"><span class="text-indigo-400 font-bold">•</span><span>$1</span></div>')
-      .replace(/^\s*(\d+)\.\s+(.*$)/gim, '<div class="flex items-start gap-1.5 my-0.5"><span class="text-indigo-400 font-mono text-[10px] font-bold">$1.</span><span>$2</span></div>')
-      .replace(/\n/g, '<br />');
+  const renderInlineTokens = (line: string, lineKey: string) => {
+    const parts: React.ReactNode[] = [];
+    const tokenRegex = /(\[▶ ([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*)/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    let idx = 0;
 
-    // Parse interactive action buttons [▶ Button Label](action_json)
-    formatted = formatted.replace(/\[▶ (.*?)\]\((.*?)\)/g, (_, label, actionStr) => {
-      return `<button class="inline-flex items-center gap-1 my-1 mr-1.5 px-2.5 py-1 rounded-lg bg-gradient-to-r from-indigo-950 to-purple-950 hover:from-indigo-900 hover:to-purple-900 border border-indigo-500/40 hover:border-indigo-400 text-indigo-200 text-[10px] font-mono cursor-pointer transition-all shadow-sm active:scale-95" data-action='${actionStr}'>▶ ${label}</button>`;
-    });
+    while ((match = tokenRegex.exec(line)) !== null) {
+      if (match.index > lastIndex) {
+        parts.push(line.slice(lastIndex, match.index));
+      }
+      if (match[2] && match[3]) {
+        const label = match[2];
+        const actionStr = match[3];
+        parts.push(
+          <button
+            key={`${lineKey}_btn_${idx++}`}
+            type="button"
+            onClick={() => {
+              try {
+                const action = JSON.parse(actionStr) as AIActionCommand;
+                triggerAction(action, label);
+              } catch (err) {
+                console.warn('Action click parse error:', err);
+              }
+            }}
+            className="inline-flex items-center gap-1 my-1 mr-1.5 px-2.5 py-1 rounded-lg bg-gradient-to-r from-indigo-950 to-purple-950 hover:from-indigo-900 hover:to-purple-900 ring-1 ring-indigo-500/40 text-indigo-200 text-[10px] font-mono cursor-pointer transition-all shadow-sm active:scale-95"
+          >
+            ▶ {label}
+          </button>
+        );
+      } else if (match[4]) {
+        parts.push(
+          <strong key={`${lineKey}_b_${idx++}`} className="text-indigo-200 font-semibold">
+            {match[4]}
+          </strong>
+        );
+      } else if (match[5]) {
+        parts.push(
+          <em key={`${lineKey}_i_${idx++}`} className="text-slate-300">
+            {match[5]}
+          </em>
+        );
+      }
+      lastIndex = tokenRegex.lastIndex;
+    }
 
-    return formatted;
+    if (lastIndex < line.length) {
+      parts.push(line.slice(lastIndex));
+    }
+    return parts;
   };
 
-  const handleMessageClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement;
-    const btn = target.closest('button[data-action]');
-    if (btn) {
-      const actionStr = btn.getAttribute('data-action');
-      const labelText = btn.textContent?.replace(/^▶\s*/, '') || undefined;
-      if (actionStr) {
-        try {
-          const action = JSON.parse(actionStr);
-          triggerAction(action, labelText);
-        } catch (err) {
-          console.warn('Action click parse error:', err);
-        }
+  const renderMessageContent = (content: string) => {
+    const lines = content.split('\n');
+    return lines.map((line, i) => {
+      const key = `ln_${i}`;
+      if (line.startsWith('### ')) {
+        return (
+          <div key={key} className="font-bold text-indigo-300 text-xs mt-1 mb-1 pb-0.5">
+            {renderInlineTokens(line.slice(4), key)}
+          </div>
+        );
       }
-    }
+      if (line.startsWith('## ')) {
+        return (
+          <div key={key} className="font-bold text-indigo-200 text-sm mt-1 mb-1">
+            {renderInlineTokens(line.slice(3), key)}
+          </div>
+        );
+      }
+      const bulletMatch = line.match(/^\s*-\s+(.*)$/);
+      if (bulletMatch) {
+        return (
+          <div key={key} className="flex items-start gap-1.5 my-0.5">
+            <span className="text-indigo-400 font-bold">•</span>
+            <span>{renderInlineTokens(bulletMatch[1], key)}</span>
+          </div>
+        );
+      }
+      const numMatch = line.match(/^\s*(\d+)\.\s+(.*)$/);
+      if (numMatch) {
+        return (
+          <div key={key} className="flex items-start gap-1.5 my-0.5">
+            <span className="text-indigo-400 font-mono text-[10px] font-bold">{numMatch[1]}.</span>
+            <span>{renderInlineTokens(numMatch[2], key)}</span>
+          </div>
+        );
+      }
+      if (!line.trim()) {
+        return <div key={key} className="h-1.5" />;
+      }
+      return <div key={key}>{renderInlineTokens(line, key)}</div>;
+    });
   };
 
   return (
@@ -236,10 +297,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ canvasSnapshot, onExec
           </div>
 
           {/* Message Stream */}
-          <div
-            onClick={handleMessageClick}
-            className="flex-1 p-3 overflow-y-auto custom-scrollbar flex flex-col gap-3 text-xs font-dm-sans text-slate-200"
-          >
+          <div className="flex-1 p-3 overflow-y-auto custom-scrollbar flex flex-col gap-3 text-xs font-dm-sans text-slate-200">
             {messages.map((msg) => {
               const isAi = msg.role === 'assistant';
               return (
@@ -263,8 +321,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ canvasSnapshot, onExec
                         ? 'bg-indigo-950/40 border border-indigo-500/25 text-indigo-100 rounded-tl-sm'
                         : 'bg-[#4fc3f7]/10 border border-[#4fc3f7]/25 text-[#bae6fd] rounded-tr-sm'
                     }`}
-                    dangerouslySetInnerHTML={{ __html: renderFormattedMessage(msg.content) }}
-                  />
+                  >
+                    {renderMessageContent(msg.content)}
+                  </div>
                 </div>
               );
             })}

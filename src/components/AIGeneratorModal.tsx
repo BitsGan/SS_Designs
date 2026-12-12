@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sparkles, X, Wand2, Home, Compass, Layers, CheckCircle2, ArrowRight, Loader2 } from 'lucide-react';
+import { Sparkles, X, Wand2, CheckCircle2, ArrowRight, Loader2, AlertCircle } from 'lucide-react';
 import { CanvasElement, PlotConfiguration } from '../types';
 import { sound } from '../utils/audio';
 
@@ -48,6 +48,7 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
   const [promptText, setPromptText] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationStep, setGenerationStep] = useState<string>('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [generatedResult, setGeneratedResult] = useState<{
     projectName: string;
     summary: string;
@@ -64,15 +65,13 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
 
     sound.playClick();
     setIsGenerating(true);
+    setErrorMsg(null);
     setGeneratedResult(null);
 
     setGenerationStep('Analyzing spatial requirements and room zoning...');
-    await new Promise((r) => setTimeout(r, 450));
+    await new Promise((r) => setTimeout(r, 300));
 
     setGenerationStep('Computing 2D grid matrix, wall junctions, and door clearances...');
-    await new Promise((r) => setTimeout(r, 450));
-
-    setGenerationStep('Optimizing daylighting apertures and auto-furnishing layout...');
 
     try {
       const res = await fetch('/api/ai/generate-floorplan', {
@@ -81,12 +80,15 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
         body: JSON.stringify({ prompt: text, plotConfig }),
       });
 
-      if (!res.ok) throw new Error('Generation failed');
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'AI floor plan generation failed.');
+      }
       setGeneratedResult(data);
       sound.playSuccess();
-    } catch (err) {
+    } catch (err: any) {
       console.error('Generation error:', err);
+      setErrorMsg(err?.message || 'Could not reach the AI floor plan service.');
     } finally {
       setIsGenerating(false);
       setGenerationStep('');
@@ -115,7 +117,7 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
                   AI TEXT-TO-FLOORPLAN GENERATOR
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[9px] font-dm-mono bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                  Gemini 3.7 Flash CAD
+                  Gemini AI CAD
                 </span>
               </div>
               <p className="text-xs text-slate-400 font-dm-sans mt-0.5">
@@ -212,6 +214,17 @@ export const AIGeneratorModal: React.FC<AIGeneratorModalProps> = ({
                 <div className="text-[11px] text-slate-400 font-dm-sans mt-0.5">
                   {generationStep}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* Error Banner */}
+          {errorMsg && (
+            <div className="p-3.5 bg-red-950/50 ring-1 ring-red-500/40 rounded-xl flex items-start gap-2.5 text-xs text-red-200">
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-semibold text-red-300">AI Floor Plan Synthesis Unavailable</div>
+                <p className="text-red-200/90 leading-relaxed">{errorMsg}</p>
               </div>
             </div>
           )}

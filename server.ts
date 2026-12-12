@@ -1,7 +1,7 @@
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -77,264 +77,29 @@ async function callGeminiWithRetry<T>(fn: () => Promise<T>, maxRetries = 2, dela
   throw lastError;
 }
 
-// Deep Rule-Based Architectural Design Audit Engine
-function generateArchitecturalAuditFallback(canvasState: any, elements: any[]): any[] {
-  const issues: any[] = [];
-  const rooms = (canvasState?.rooms && Array.isArray(canvasState.rooms)) ? canvasState.rooms : [];
-  const elList = Array.isArray(elements) ? elements : [];
-
-  const doors = elList.filter((e) => e.type === "door");
-  const windows = elList.filter((e) => e.type === "window");
-  const furniture = elList.filter((e) => e.type === "furniture");
-  const totalArea = canvasState?.totalAreaM2 || 0;
-
-  if (rooms.length === 0) {
-    issues.push({
-      id: "issue_empty_canvas",
-      category: "dimensions",
-      severity: "high",
-      title: "No Enclosed Rooms Drafted",
-      description: "The architectural canvas has no room boundaries defined yet. Standard living modules require defined perimeters.",
-      recommendation: "Use the AI Text-to-Floorplan generator or the Room drafting tool (shortcut R) to create functional spaces.",
-      affectedRoomIds: [],
-    });
-    return issues;
-  }
-
-  // 1. Check for Room Accessibility (Doors)
-  if (doors.length === 0 && rooms.length > 0) {
-    issues.push({
-      id: "issue_missing_doors",
-      category: "connectivity",
-      severity: "high",
-      title: "Missing Entry & Ingress Openings",
-      description: `Your floor plan has ${rooms.length} room(s) but no door openings placed. Rooms are currently enclosed and inaccessible.`,
-      recommendation: "Select the Door tool (D) or click 'Auto-Furnish' to insert standard 900mm passage doors connecting each room to hallways or living areas.",
-      affectedRoomIds: rooms.map((r: any) => r.id),
-    });
-  }
-
-  // 2. Check for Fenestration & Natural Lighting (Windows)
-  const habitableRooms = rooms.filter((r: any) => {
-    const t = (r.roomType || r.label || "").toLowerCase();
-    return t.includes("bed") || t.includes("living") || t.includes("dining") || t.includes("office") || t.includes("study");
-  });
-
-  if (windows.length === 0 && habitableRooms.length > 0) {
-    issues.push({
-      id: "issue_missing_windows",
-      category: "lighting_ventilation",
-      severity: "high",
-      title: "Daylight & Cross-Ventilation Deficiency",
-      description: "Building codes (IBC 1204 / NBC) require all habitable rooms to have exterior glazing of at least 8-10% of floor area for natural light and emergency egress.",
-      recommendation: "Insert dual-glazed window apertures along exterior perimeter walls (shortcut W on toolbar).",
-      affectedRoomIds: habitableRooms.map((r: any) => r.id),
-    });
-  } else if (windows.length < rooms.length) {
-    issues.push({
-      id: "issue_ventilation_balance",
-      category: "lighting_ventilation",
-      severity: "moderate",
-      title: "Cross-Ventilation Optimization",
-      description: "Ensure opposite exterior facades feature operable casement windows to facilitate natural stack and cross-breeze airflow.",
-      recommendation: "Place complementary window openings on northern and eastern facades for morning illumination and passive thermal regulation.",
-      affectedRoomIds: [],
-    });
-  }
-
-  // 3. Privacy & Sanitary Buffer (Bath & Kitchen)
-  const bathRooms = rooms.filter((r: any) => (r.roomType || r.label || "").toLowerCase().includes("bath"));
-  const kitchenRooms = rooms.filter((r: any) => (r.roomType || r.label || "").toLowerCase().includes("kitchen"));
-  const diningRooms = rooms.filter((r: any) => (r.roomType || r.label || "").toLowerCase().includes("dining"));
-
-  if (bathRooms.length > 0 && (kitchenRooms.length > 0 || diningRooms.length > 0)) {
-    issues.push({
-      id: "issue_sanitary_privacy",
-      category: "privacy",
-      severity: "high",
-      title: "Culinary & Sanitary Separation (Acoustic Buffer)",
-      description: "Sanitary spaces (powder rooms / en-suites) must not open directly into food preparation or formal dining zones to prevent odor and acoustic transmission.",
-      recommendation: "Add an intermediate hallway vestibule or orient the bathroom door toward a private circulation corridor.",
-      affectedRoomIds: bathRooms.map((r: any) => r.id),
-    });
-  }
-
-  // 4. Spatial Clearance & Corridor Dimensions
-  issues.push({
-    id: "issue_circulation_clearance",
-    category: "circulation",
-    severity: "tip",
-    title: "ADA & IRC Circulation Clearance",
-    description: "Standard primary circulation paths should maintain a minimum 900mm to 1100mm (3ft - 3.6ft) width for unobstructed movement and furniture delivery.",
-    recommendation: "Ensure hallways and walkways around sofa islands and bed perimeters maintain at least 750mm to 900mm clear passage.",
-    affectedRoomIds: [],
-  });
-
-  // 5. Room Area & Ergonomics Check
-  rooms.forEach((r: any, idx: number) => {
-    const area = r.areaM2 || 0;
-    const label = (r.label || r.roomType || "Room").toUpperCase();
-    const type = (r.roomType || r.label || "").toLowerCase();
-
-    if (type.includes("bed") && area > 0 && area < 9.0) {
-      issues.push({
-        id: `issue_bed_size_${idx}`,
-        category: "dimensions",
-        severity: "moderate",
-        title: `Compact Bedroom Dimensions (${label})`,
-        description: `${label} measures ${area} m² (under standard 9.5 m² minimum for single occupancy / 13 m² for queen/king bed suites).`,
-        recommendation: "Expand the room envelope slightly or configure space-saving built-in wardrobes along the interior wall.",
-        affectedRoomIds: [r.id],
-      });
-    }
-
-    if (type.includes("living") && area > 0 && area < 14.0) {
-      issues.push({
-        id: `issue_living_size_${idx}`,
-        category: "dimensions",
-        severity: "moderate",
-        title: `Living Room Scale (${label})`,
-        description: `${label} is ${area} m². An open-concept great room typically benefits from 18–25 m² to comfortably fit sectional seating and media units.`,
-        recommendation: "Consider merging the dining or foyer threshold into an open-plan layout to amplify perceived volume.",
-        affectedRoomIds: [r.id],
-      });
-    }
-  });
-
-  // 6. Furniture Clearance & Furnishing Status
-  if (furniture.length === 0 && rooms.length > 0) {
-    issues.push({
-      id: "issue_furnishing_check",
-      category: "furniture_clearance",
-      severity: "tip",
-      title: "Functional Spatial Verification",
-      description: "No furniture items are placed. Visualizing king beds, 3-seater sofas, and dining tables validates that circulation paths are not congested.",
-      recommendation: "Use the Furniture Palette or click 'Auto-Furnish' to automatically populate standard architectural furniture blocks.",
-      affectedRoomIds: [],
-    });
-  }
-
-  return issues;
+function stripJsonFences(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
 }
 
-// Fallback rule-based architectural engine when Gemini API key is missing or offline
-function generateArchitecturalFallback(userPrompt: string, canvasState: any): string {
-  const prompt = (userPrompt || "").toLowerCase();
-  const roomsCount = canvasState?.rooms?.length || 0;
-  const totalArea = canvasState?.totalAreaM2 || 0;
-  const unit = canvasState?.unit || "metric";
-
-  if (prompt.includes("auto-build") || prompt.includes("3-bedroom") || prompt.includes("apartment") || prompt.includes("floor plan guide") || prompt.includes("start drafting")) {
-    return `### 🏛 Architectural Layout Guide & Auto-Drafting
-
-I have generated an optimized **3-Bedroom Modern Villa Floor Plan** layout with standard architectural clearances:
-
-1. **Zoning & Flow**: Direct circulation corridor connecting the entry foyer to the great room, separating private bedroom wings from entertaining zones.
-2. **Fenestration**: Cross-ventilation window openings placed along northern and eastern facades.
-3. **Master En-Suite**: Dedicated private bath with standard 900mm clearances.
-
-Would you like me to populate this floor plan on your canvas now?
-
-\`\`\`action
-{"type":"loadTemplate","templateId":"modern_3bhk_villa"}
-{"type":"setStyle","style":"blueprint"}
-\`\`\`
-
-[▶ Load 3BHK Villa Plan]({"type":"loadTemplate","templateId":"modern_3bhk_villa"})
-[▶ Switch to 3D View]({"type":"setMode","mode":"3d"})
-[▶ View Realistic Render]({"type":"setStyle","style":"realistic"})`;
-  }
-
-  if (prompt.includes("analyse") || prompt.includes("analyze") || prompt.includes("critique") || prompt.includes("check")) {
-    if (roomsCount === 0) {
-      return `### 🔍 Canvas Diagnostic Report
-
-- **Total Elements**: ${canvasState?.elementCount || 0}
-- **Rooms Defined**: 0 rooms
-- **Active Tool**: ${canvasState?.currentTool || "room"}
-
-*Architectural Recommendation:*
-Your canvas is currently empty or contains only loose geometry. Begin by laying out structural perimeter boundaries or click the button below to generate a baseline floor plan.
-
-\`\`\`action
-{"type":"addRoom","roomType":"living","label":"GREAT ROOM / LIVING"}
-\`\`\`
-
-[▶ Add Great Room]({"type":"addRoom","roomType":"living","label":"GREAT ROOM"})
-[▶ Add Master Suite]({"type":"addRoom","roomType":"bedroom","label":"MASTER SUITE"})`;
-    }
-
-    return `### 🔍 Architectural Audit & Spatial Flow Analysis
-
-- **Total Floor Area**: ${totalArea} ${unit === "imperial" ? "sq ft" : "m²"}
-- **Identified Spaces**: ${canvasState.rooms.map((r: any) => `${r.label || r.type} (${r.areaM2 || 0} ${unit === "imperial" ? "sq ft" : "m²"})`).join(", ")}
-- **Structural Integrity**: Wall junctions are closed with proper 90° corners.
-- **Natural Lighting**: Ensure at least 10-15% of floor area is provided in exterior glazing.
-- **Circulation Clearance**: Minimum 900mm (3ft) hallways are recommended between zones.
-
-[▶ Inspect in 3D Hologram]({"type":"setMode","mode":"3d"})
-[▶ Add Outdoor Patio]({"type":"addRoom","roomType":"patio","label":"PATIO TERRACE"})`;
-  }
-
-  if (prompt.includes("bedroom") || prompt.includes("suite") || prompt.includes("bed")) {
-    return `### 🛏 Master Bedroom & En-suite Standards
-
-- **Standard Dimensions**: 4.0m × 3.5m (14 m² / 150 sq ft minimum) for comfortable king-size bed placement with 750mm side clearances.
-- **Acoustic Buffering**: Place closets or en-suite baths between bedrooms and noisy living/kitchen spaces.
-- **Natural Light**: Window placement on East or South-facing exterior walls for optimal morning sunlight.
-
-\`\`\`action
-{"type":"addRoom","roomType":"bedroom","label":"PRIMARY MASTER SUITE"}
-\`\`\`
-
-[▶ Insert Master Bedroom]({"type":"addRoom","roomType":"bedroom","label":"PRIMARY SUITE"})
-[▶ Add En-Suite Bath]({"type":"addRoom","roomType":"bathroom","label":"EN-SUITE"})`;
-  }
-
-  if (prompt.includes("gesture") || prompt.includes("hand") || prompt.includes("camera") || prompt.includes("controls")) {
-    return `### ✋ Neural Hand Gesture Controls Guide
-
-SS Design Studio features real-time optical hand gesture tracking:
-
-- ☝️ **Index Finger Up**: Move cursor & navigate blueprint
-- 🤏 **Pinch (Thumb + Index)**: Draw walls / Drag selected elements
-- ✊ **Fist**: Undo last action
-- 🖐 **Open Palm**: Select / Inspect mode
-- ✌️ **Two Fingers Up + Swipe**: Quick switch drafting tool
-- 🤟 **Three Fingers**: Cycle render style (Blueprint ⇄ Realistic ⇄ Night)
-- 🤙 **Thumb + Pinky**: Delete active selection
-
-Toggle the camera icon in the top utility bar to activate gesture tracking!`;
-  }
-
-  if (prompt.includes("3d") || prompt.includes("hologram") || prompt.includes("view")) {
-    return `### 🕶 3D Holographic Visualizer
-
-The 3D view renders your 2D CAD floor plan into an interactive holographic environment with real-time floor extrusion, wall elevations, and ambient volumetric lighting.
-
-\`\`\`action
-{"type":"setMode","mode":"3d"}
-\`\`\`
-
-[▶ Open 3D View]({"type":"setMode","mode":"3d"})
-[▶ Switch to Realistic Style]({"type":"setStyle","style":"realistic"})`;
-  }
-
-  // Default architectural guidance
-  return `### ✦ ARIA Architectural Assistant
-
-I am here to assist your drafting in **SS Design Studio**. Here are suggestions for your current layout:
-
-- **Current Space**: ${roomsCount} room(s) registered totaling ${totalArea} ${unit === "imperial" ? "sq ft" : "m²"}.
-- **Quick Drafting**: Select the **Room** or **Wall** tool from the toolbar, or ask me to draft standard spaces automatically.
-
-\`\`\`action
-{"type":"setTool","tool":"room"}
-\`\`\`
-
-[▶ Add Living Room]({"type":"addRoom","roomType":"living","label":"LIVING ROOM"})
-[▶ Add Kitchen]({"type":"addRoom","roomType":"kitchen","label":"GOURMET KITCHEN"})
-[▶ Load Complete Villa]({"type":"loadTemplate","templateId":"modern_3bhk_villa"})`;
+function formatGeminiError(err: any): { status: number; message: string } {
+  const rawMsg = err?.message || "Unexpected Gemini AI service error.";
+  const statusCode =
+    typeof err?.status === "number"
+      ? err.status
+      : rawMsg.includes("401") || rawMsg.includes("API_KEY_INVALID")
+      ? 401
+      : rawMsg.includes("403")
+      ? 403
+      : rawMsg.includes("429") || rawMsg.includes("quota")
+      ? 429
+      : rawMsg.includes("503")
+      ? 503
+      : 502;
+  return { status: statusCode, message: rawMsg };
 }
 
 async function startServer() {
@@ -352,7 +117,7 @@ async function startServer() {
     res.setHeader("Permissions-Policy", "camera=(self), microphone=(self)");
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: mediastream:; connect-src 'self' https: data: blob:; object-src 'none'; base-uri 'self';"
+      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: mediastream:; connect-src 'self' https: data: blob:; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self';"
     );
     next();
   });
@@ -365,12 +130,20 @@ async function startServer() {
 
   // AI Design Audit Route
   app.post("/api/ai/design-audit", async (req, res) => {
-    const { canvasState, elements } = req.body;
+    const { canvasState, elements } = req.body || {};
     const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        error:
+          "Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings → Secrets to enable AI Design Audit.",
+      });
+    }
 
     const auditPrompt = `Perform an in-depth architectural design audit and compliance check on this CAD floor plan data:
 Canvas State: ${JSON.stringify(canvasState || {})}
-Elements Count: ${Array.isArray(elements) ? elements.length : 0}
+Elements Summary (${Array.isArray(elements) ? elements.length : 0} total): ${JSON.stringify(
+      Array.isArray(elements) ? elements.slice(0, 120) : []
+    )}
 
 Evaluate specifically:
 1. Spatial Circulation & Bottlenecks: Are hallway corridors minimum 900mm wide? Is there wasted dead space?
@@ -379,284 +152,245 @@ Evaluate specifically:
 4. Ergonomics & Furniture Pathways: Are beds, sofas, and dining sets maintaining at least 750-900mm walking clearance?
 5. Privacy & Acoustic Zoning: Are bedrooms separated from noisy kitchen/garage/entertainment zones?
 
-Return a JSON array of issues with the following schema:
-[
-  {
-    "id": "issue_1",
-    "category": "circulation" | "connectivity" | "lighting_ventilation" | "dimensions" | "privacy" | "furniture_clearance",
-    "severity": "high" | "moderate" | "tip",
-    "title": "Short title",
-    "description": "Clear explanation of the problem with specific architectural measurements",
-    "recommendation": "Exact recommended fix",
-    "affectedRoomIds": []
-  }
-]
-Output ONLY valid JSON.`;
+Return a JSON array of architectural audit issues.`;
 
-    if (ai) {
-      try {
-        const response = await callGeminiWithRetry(async () => {
-          return await ai.models.generateContent({
-            model: "gemini-2.5-flash",
-            contents: [{ role: "user", parts: [{ text: auditPrompt }] }],
-            config: {
-              systemInstruction: "You are a master licensed architect and building code compliance officer.",
-              responseMimeType: "application/json",
-              temperature: 0.3,
+    try {
+      const response = await callGeminiWithRetry(async () => {
+        return await ai.models.generateContent({
+          model: "gemini-4-hydrogen",
+          contents: [{ role: "user", parts: [{ text: auditPrompt }] }],
+          config: {
+            systemInstruction:
+              "You are a master licensed architect and building code compliance officer.",
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  category: {
+                    type: Type.STRING,
+                    enum: [
+                      "circulation",
+                      "connectivity",
+                      "lighting_ventilation",
+                      "dimensions",
+                      "privacy",
+                      "furniture_clearance",
+                    ],
+                  },
+                  severity: { type: Type.STRING, enum: ["high", "moderate", "tip"] },
+                  title: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                  recommendation: { type: Type.STRING },
+                  affectedRoomIds: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                },
+                required: [
+                  "id",
+                  "category",
+                  "severity",
+                  "title",
+                  "description",
+                  "recommendation",
+                ],
+              },
             },
-          });
+          },
         });
+      });
 
-        const text = response?.text || "[]";
-        const parsed = JSON.parse(text);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return res.json({ issues: parsed });
-        }
-      } catch (err: any) {
-        console.warn("Design audit AI note (engaging architectural rule solver):", err?.message || err);
-      }
+      const rawText = stripJsonFences(response?.text || "[]");
+      const parsed = JSON.parse(rawText);
+      return res.json({ issues: Array.isArray(parsed) ? parsed : [] });
+    } catch (err: any) {
+      console.error("Design audit AI error:", err?.message || err);
+      const formatted = formatGeminiError(err);
+      return res.status(formatted.status).json({ error: formatted.message });
     }
-
-    // Execute deep rule-based architectural compliance solver
-    const fallbackIssues = generateArchitecturalAuditFallback(canvasState, elements);
-    return res.json({ issues: fallbackIssues });
   });
 
   // AI Text-to-Floorplan Generation Route
   app.post("/api/ai/generate-floorplan", async (req, res) => {
-    const { prompt, plotConfig } = req.body;
+    const { prompt, plotConfig } = req.body || {};
     const ai = getGeminiClient();
-    const userPrompt = prompt || "Modern 3-Bedroom Villa with Living Room, Kitchen, and Garden";
+    if (!ai) {
+      return res.status(503).json({
+        error:
+          "Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings → Secrets to enable AI Floor Plan Generation.",
+      });
+    }
+
+    const userPrompt =
+      (typeof prompt === "string" && prompt.trim()) ||
+      "Modern 3-Bedroom Villa with Living Room, Kitchen, and Garden";
 
     const systemPrompt = `You are an expert generative CAD architectural engine.
 Generate a complete, fully enclosed, professionally balanced floor plan with real architectural dimensions on a 20px = 1.0 meter scale grid (e.g. standard bedroom is 160x140px, living room is 240x180px).
 
-Given the user's description, output a JSON object with:
-{
-  "projectName": "Name of Project",
-  "summary": "Brief 2-sentence architectural summary of the layout",
-  "dimensions": "Overall dimensions (e.g. 18m x 14m)",
-  "totalAreaM2": 180,
-  "elements": [
-    {
-      "id": "unique_id",
-      "type": "room" | "wall" | "door" | "window" | "furniture" | "pool",
-      "x1": number,
-      "y1": number,
-      "x2": number,
-      "y2": number,
-      "color": "#4fc3f7",
-      "layer": number (0=Rooms/Structure, 1=Walls, 2=Openings, 3=Furniture),
-      "label": "MASTER BEDROOM" (for rooms),
-      "roomType": "bedroom" | "living" | "kitchen" | "bathroom" | "dining" | "garage" | "office" | "pool" | "patio" | "balcony" | "hallway",
-      "furnitureType": "bed_king" | "sofa_3p" | "dining_6p" | "kitchen_island" | "bathtub" | "plant_tree" | "car" (for furniture)
-    }
-  ]
-}
-
 CRITICAL RULES:
 1. All rooms must form adjacent, clean 90° rectangular grids without overlapping gaps.
-2. Place doors at room entry points connecting to hallways or living room.
-3. Place windows along exterior perimeter walls.
-4. Place key furniture (beds, sofas, tables) inside corresponding rooms.
-5. Scale: 20 pixels = 1.0 meter. Keep entire house centered within bounds x: 100 to 700, y: 80 to 520.
-Output ONLY valid JSON.`;
+2. Place doors (type: "door", layer: 1) at room entry points connecting rooms to hallways or living areas. Doors should be short line segments (~35px long) sitting directly on shared wall edges.
+3. Place windows (type: "window", layer: 1) along exterior perimeter walls (~60-100px long).
+4. Place key furniture (type: "furniture", layer: 3, with furnitureType) inside corresponding rooms without overlapping walls.
+5. Scale: 20 pixels = 1.0 meter. Keep the entire house centered within bounds x: 100 to 700, y: 80 to 520.
+6. Use layer: 0 for rooms & pools, layer: 1 for walls, doors, windows, layer: 3 for furniture.`;
 
-    if (ai) {
-      try {
-        const response = await callGeminiWithRetry(async () => {
-          return await ai.models.generateContent({
-            model: "gemini-2.5-flash",
-            contents: [
-              {
-                role: "user",
-                parts: [{ text: `Generate floor plan for: ${userPrompt}. Plot configuration: ${JSON.stringify(plotConfig || {})}` }],
-              },
-            ],
-            config: {
-              systemInstruction: systemPrompt,
-              responseMimeType: "application/json",
-              temperature: 0.4,
+    try {
+      const response = await callGeminiWithRetry(async () => {
+        return await ai.models.generateContent({
+          model: "gemini-4-hydrogen",
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text: `Generate floor plan for: ${userPrompt}. Plot configuration: ${JSON.stringify(
+                    plotConfig || {}
+                  )}`,
+                },
+              ],
             },
-          });
+          ],
+          config: {
+            systemInstruction: systemPrompt,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                projectName: { type: Type.STRING },
+                summary: { type: Type.STRING },
+                dimensions: { type: Type.STRING },
+                totalAreaM2: { type: Type.NUMBER },
+                elements: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      id: { type: Type.STRING },
+                      type: {
+                        type: Type.STRING,
+                        enum: ["room", "wall", "door", "window", "furniture", "pool"],
+                      },
+                      x1: { type: Type.NUMBER },
+                      y1: { type: Type.NUMBER },
+                      x2: { type: Type.NUMBER },
+                      y2: { type: Type.NUMBER },
+                      color: { type: Type.STRING },
+                      layer: { type: Type.NUMBER },
+                      label: { type: Type.STRING },
+                      roomType: {
+                        type: Type.STRING,
+                        enum: [
+                          "bedroom",
+                          "living",
+                          "kitchen",
+                          "bathroom",
+                          "dining",
+                          "garage",
+                          "office",
+                          "pool",
+                          "patio",
+                          "balcony",
+                          "hallway",
+                          "closet",
+                          "garden",
+                        ],
+                      },
+                      furnitureType: {
+                        type: Type.STRING,
+                        enum: [
+                          "bed_king",
+                          "bed_single",
+                          "wardrobe",
+                          "sofa_3p",
+                          "sofa_l",
+                          "armchair",
+                          "coffee_table",
+                          "tv_unit",
+                          "dining_6p",
+                          "dining_4p",
+                          "kitchen_island",
+                          "stove",
+                          "fridge",
+                          "bathtub",
+                          "toilet",
+                          "shower",
+                          "vanity",
+                          "desk",
+                          "meeting_table",
+                          "car",
+                          "suv",
+                          "plant_tree",
+                          "sun_lounger",
+                        ],
+                      },
+                    },
+                    required: ["id", "type", "x1", "y1", "x2", "y2", "color", "layer"],
+                  },
+                },
+              },
+              required: ["projectName", "summary", "dimensions", "totalAreaM2", "elements"],
+            },
+          },
         });
+      });
 
-        const text = response?.text || "{}";
-        const parsed = JSON.parse(text);
-        if (Array.isArray(parsed.elements) && parsed.elements.length > 0) {
-          return res.json(parsed);
-        }
-      } catch (e: any) {
-        console.warn("Generative CAD note (engaging procedural CAD solver):", e?.message || e);
+      const rawText = stripJsonFences(response?.text || "{}");
+      const parsed = JSON.parse(rawText);
+      if (!Array.isArray(parsed.elements) || parsed.elements.length === 0) {
+        return res.status(502).json({
+          error: "Gemini returned an empty floor plan. Please refine your prompt and try again.",
+        });
       }
+
+      const sanitizedElements = parsed.elements
+        .filter(
+          (el: any) =>
+            el &&
+            typeof el.x1 === "number" &&
+            typeof el.y1 === "number" &&
+            typeof el.x2 === "number" &&
+            typeof el.y2 === "number"
+        )
+        .map((el: any, idx: number) => ({
+          ...el,
+          id:
+            typeof el.id === "string" && el.id.trim()
+              ? `${el.id.trim()}_${Date.now()}_${idx}`
+              : `ai_el_${Date.now()}_${idx}`,
+          layer: typeof el.layer === "number" ? el.layer : 0,
+          color: typeof el.color === "string" && el.color ? el.color : "#4fc3f7",
+        }));
+
+      return res.json({
+        projectName: String(parsed.projectName || "AI Architectural Plan"),
+        summary: String(parsed.summary || "Generated architectural floor plan."),
+        dimensions: String(parsed.dimensions || "Custom"),
+        totalAreaM2: Number(parsed.totalAreaM2) || 120,
+        elements: sanitizedElements,
+      });
+    } catch (err: any) {
+      console.error("Generative CAD AI error:", err?.message || err);
+      const formatted = formatGeminiError(err);
+      return res.status(formatted.status).json({ error: formatted.message });
     }
-
-    // Intelligent Generative Architectural Solver Fallback
-    const p = (userPrompt || "").toLowerCase();
-    const isCompact = p.includes("compact") || p.includes("studio") || p.includes("1-bedroom") || p.includes("1bhk") || p.includes("small");
-    const is4BHK = p.includes("4-bedroom") || p.includes("4bhk") || p.includes("mansion") || p.includes("luxury") || p.includes("estate");
-    const hasPool = p.includes("pool") || p.includes("swimming") || p.includes("luxury");
-    const hasGarage = p.includes("garage") || p.includes("parking") || p.includes("car");
-
-    const generatedElements = [];
-    let nextId = 1;
-    const getID = (pfx: string) => `${pfx}_gen_${nextId++}_${Date.now()}`;
-
-    if (isCompact) {
-      // Compact 1-2 BHK Urban Loft
-      generatedElements.push(
-        // Living & Dining
-        { id: getID("room"), type: "room", x1: 180, y1: 140, x2: 420, y2: 300, color: "#4fc3f7", layer: 0, label: "OPEN LIVING & DINING", roomType: "living" },
-        // Kitchenette
-        { id: getID("room"), type: "room", x1: 420, y1: 140, x2: 560, y2: 240, color: "#4fc3f7", layer: 0, label: "KITCHENETTE", roomType: "kitchen" },
-        // Bath
-        { id: getID("room"), type: "room", x1: 420, y1: 240, x2: 560, y2: 320, color: "#4fc3f7", layer: 0, label: "BATHROOM", roomType: "bathroom" },
-        // Bedroom
-        { id: getID("room"), type: "room", x1: 180, y1: 300, x2: 380, y2: 460, color: "#4fc3f7", layer: 0, label: "PRIMARY BEDROOM", roomType: "bedroom" },
-        // Balcony
-        { id: getID("room"), type: "room", x1: 380, y1: 320, x2: 560, y2: 460, color: "#4fc3f7", layer: 0, label: "BALCONY TERRACE", roomType: "balcony" },
-        // Doors & Windows
-        { id: getID("door"), type: "door", x1: 180, y1: 200, x2: 180, y2: 235, color: "#f59e0b", layer: 2 },
-        { id: getID("door"), type: "door", x1: 260, y1: 300, x2: 295, y2: 300, color: "#f59e0b", layer: 2 },
-        { id: getID("door"), type: "door", x1: 420, y1: 270, x2: 420, y2: 305, color: "#f59e0b", layer: 2 },
-        { id: getID("window"), type: "window", x1: 240, y1: 140, x2: 340, y2: 140, color: "#10b981", layer: 2 },
-        { id: getID("window"), type: "window", x1: 460, y1: 140, x2: 520, y2: 140, color: "#10b981", layer: 2 },
-        { id: getID("window"), type: "window", x1: 220, y1: 460, x2: 320, y2: 460, color: "#10b981", layer: 2 },
-        // Furniture
-        { id: getID("furn"), type: "furniture", x1: 200, y1: 160, x2: 290, y2: 210, color: "#a78bfa", layer: 3, furnitureType: "sofa_3p" },
-        { id: getID("furn"), type: "furniture", x1: 230, y1: 340, x2: 320, y2: 430, color: "#a78bfa", layer: 3, furnitureType: "bed_king" },
-        { id: getID("furn"), type: "furniture", x1: 440, y1: 160, x2: 520, y2: 210, color: "#a78bfa", layer: 3, furnitureType: "kitchen_island" }
-      );
-    } else if (is4BHK) {
-      // Grand 4-Bedroom Luxury Estate
-      generatedElements.push(
-        // Foyer
-        { id: getID("room"), type: "room", x1: 100, y1: 220, x2: 220, y2: 340, color: "#4fc3f7", layer: 0, label: "ENTRY FOYER", roomType: "hallway" },
-        // Grand Living Room
-        { id: getID("room"), type: "room", x1: 220, y1: 120, x2: 480, y2: 340, color: "#4fc3f7", layer: 0, label: "GRAND GREAT ROOM", roomType: "living" },
-        // Dining & Gourmet Kitchen
-        { id: getID("room"), type: "room", x1: 480, y1: 120, x2: 680, y2: 250, color: "#4fc3f7", layer: 0, label: "FORMAL DINING", roomType: "dining" },
-        { id: getID("room"), type: "room", x1: 480, y1: 250, x2: 680, y2: 380, color: "#4fc3f7", layer: 0, label: "CHEF KITCHEN", roomType: "kitchen" },
-        // Master Suite Wing
-        { id: getID("room"), type: "room", x1: 100, y1: 340, x2: 320, y2: 500, color: "#4fc3f7", layer: 0, label: "MASTER SUITE", roomType: "bedroom" },
-        { id: getID("room"), type: "room", x1: 100, y1: 500, x2: 220, y2: 580, color: "#4fc3f7", layer: 0, label: "MASTER SPA BATH", roomType: "bathroom" },
-        { id: getID("room"), type: "room", x1: 220, y1: 500, x2: 320, y2: 580, color: "#4fc3f7", layer: 0, label: "WALK-IN CLOSET", roomType: "closet" },
-        // Guest Bedrooms
-        { id: getID("room"), type: "room", x1: 320, y1: 380, x2: 500, y2: 520, color: "#4fc3f7", layer: 0, label: "BEDROOM 2", roomType: "bedroom" },
-        { id: getID("room"), type: "room", x1: 500, y1: 380, x2: 680, y2: 520, color: "#4fc3f7", layer: 0, label: "BEDROOM 3", roomType: "bedroom" },
-        // Executive Office
-        { id: getID("room"), type: "room", x1: 100, y1: 100, x2: 220, y2: 220, color: "#4fc3f7", layer: 0, label: "EXECUTIVE STUDY", roomType: "office" },
-        // Pool & Outdoor Oasis
-        { id: getID("pool"), type: "pool", x1: 260, y1: 20, x2: 440, y2: 100, color: "#22d3ee", layer: 0, label: "INFINITY POOL", roomType: "pool" },
-        // Garage
-        { id: getID("room"), type: "room", x1: 480, y1: 520, x2: 680, y2: 640, color: "#4fc3f7", layer: 0, label: "2-CAR GARAGE", roomType: "garage" },
-        // Key Openings
-        { id: getID("door"), type: "door", x1: 100, y1: 270, x2: 100, y2: 310, color: "#f59e0b", layer: 2 },
-        { id: getID("door"), type: "door", x1: 220, y1: 260, x2: 220, y2: 295, color: "#f59e0b", layer: 2 },
-        { id: getID("window"), type: "window", x1: 280, y1: 120, x2: 420, y2: 120, color: "#10b981", layer: 2 },
-        { id: getID("window"), type: "window", x1: 680, y1: 160, x2: 680, y2: 220, color: "#10b981", layer: 2 },
-        { id: getID("window"), type: "window", x1: 140, y1: 580, x2: 200, y2: 580, color: "#10b981", layer: 2 },
-        // Key Furniture
-        { id: getID("furn"), type: "furniture", x1: 260, y1: 180, x2: 380, y2: 240, color: "#a78bfa", layer: 3, furnitureType: "sofa_l" },
-        { id: getID("furn"), type: "furniture", x1: 140, y1: 370, x2: 240, y2: 460, color: "#a78bfa", layer: 3, furnitureType: "bed_king" },
-        { id: getID("furn"), type: "furniture", x1: 520, y1: 150, x2: 620, y2: 210, color: "#a78bfa", layer: 3, furnitureType: "dining_6p" },
-        { id: getID("furn"), type: "furniture", x1: 520, y1: 280, x2: 620, y2: 340, color: "#a78bfa", layer: 3, furnitureType: "kitchen_island" },
-        { id: getID("furn"), type: "furniture", x1: 520, y1: 540, x2: 620, y2: 610, color: "#a78bfa", layer: 3, furnitureType: "suv" }
-      );
-    } else {
-      // Standard Balanced 3BHK Villa Plan
-      generatedElements.push(
-        // Foyer & Hallway
-        { id: getID("room"), type: "room", x1: 120, y1: 220, x2: 240, y2: 340, color: "#4fc3f7", layer: 0, label: "ENTRY FOYER", roomType: "hallway" },
-        // Living Great Room
-        { id: getID("room"), type: "room", x1: 240, y1: 140, x2: 480, y2: 340, color: "#4fc3f7", layer: 0, label: "LIVING ROOM", roomType: "living" },
-        // Gourmet Kitchen & Dining
-        { id: getID("room"), type: "room", x1: 480, y1: 140, x2: 660, y2: 260, color: "#4fc3f7", layer: 0, label: "DINING AREA", roomType: "dining" },
-        { id: getID("room"), type: "room", x1: 480, y1: 260, x2: 660, y2: 380, color: "#4fc3f7", layer: 0, label: "KITCHEN", roomType: "kitchen" },
-        // Master Suite
-        { id: getID("room"), type: "room", x1: 120, y1: 340, x2: 320, y2: 500, color: "#4fc3f7", layer: 0, label: "MASTER BEDROOM", roomType: "bedroom" },
-        { id: getID("room"), type: "room", x1: 120, y1: 500, x2: 240, y2: 580, color: "#4fc3f7", layer: 0, label: "EN-SUITE BATH", roomType: "bathroom" },
-        // Bedroom 2 & 3
-        { id: getID("room"), type: "room", x1: 320, y1: 380, x2: 490, y2: 520, color: "#4fc3f7", layer: 0, label: "BEDROOM 2", roomType: "bedroom" },
-        { id: getID("room"), type: "room", x1: 490, y1: 380, x2: 660, y2: 520, color: "#4fc3f7", layer: 0, label: "BEDROOM 3", roomType: "bedroom" },
-        // Common Bath
-        { id: getID("room"), type: "room", x1: 240, y1: 500, x2: 320, y2: 580, color: "#4fc3f7", layer: 0, label: "COMMON BATH", roomType: "bathroom" }
-      );
-
-      if (hasPool) {
-        generatedElements.push({
-          id: getID("pool"),
-          type: "pool",
-          x1: 280,
-          y1: 40,
-          x2: 440,
-          y2: 120,
-          color: "#22d3ee",
-          layer: 0,
-          label: "SWIMMING POOL",
-          roomType: "pool",
-        });
-      }
-
-      if (hasGarage) {
-        generatedElements.push({
-          id: getID("room"),
-          type: "room",
-          x1: 480,
-          y1: 520,
-          x2: 660,
-          y2: 640,
-          color: "#4fc3f7",
-          layer: 0,
-          label: "PARKING GARAGE",
-          roomType: "garage",
-        });
-        generatedElements.push({
-          id: getID("furn"),
-          type: "furniture",
-          x1: 510,
-          y1: 540,
-          x2: 610,
-          y2: 610,
-          color: "#a78bfa",
-          layer: 3,
-          furnitureType: "car",
-        });
-      }
-
-      // Doors & Windows
-      generatedElements.push(
-        { id: getID("door"), type: "door", x1: 120, y1: 270, x2: 120, y2: 305, color: "#f59e0b", layer: 2 },
-        { id: getID("door"), type: "door", x1: 240, y1: 260, x2: 240, y2: 295, color: "#f59e0b", layer: 2 },
-        { id: getID("door"), type: "door", x1: 200, y1: 340, x2: 235, y2: 340, color: "#f59e0b", layer: 2 },
-        { id: getID("door"), type: "door", x1: 360, y1: 380, x2: 395, y2: 380, color: "#f59e0b", layer: 2 },
-        { id: getID("door"), type: "door", x1: 520, y1: 380, x2: 555, y2: 380, color: "#f59e0b", layer: 2 },
-        { id: getID("window"), type: "window", x1: 300, y1: 140, x2: 420, y2: 140, color: "#10b981", layer: 2 },
-        { id: getID("window"), type: "window", x1: 660, y1: 180, x2: 660, y2: 230, color: "#10b981", layer: 2 },
-        { id: getID("window"), type: "window", x1: 160, y1: 580, x2: 220, y2: 580, color: "#10b981", layer: 2 },
-        // Furniture
-        { id: getID("furn"), type: "furniture", x1: 280, y1: 190, x2: 380, y2: 250, color: "#a78bfa", layer: 3, furnitureType: "sofa_3p" },
-        { id: getID("furn"), type: "furniture", x1: 150, y1: 380, x2: 250, y2: 470, color: "#a78bfa", layer: 3, furnitureType: "bed_king" },
-        { id: getID("furn"), type: "furniture", x1: 510, y1: 170, x2: 600, y2: 230, color: "#a78bfa", layer: 3, furnitureType: "dining_4p" },
-        { id: getID("furn"), type: "furniture", x1: 510, y1: 290, x2: 600, y2: 350, color: "#a78bfa", layer: 3, furnitureType: "kitchen_island" }
-      );
-    }
-
-    return res.json({
-      projectName: userPrompt.length > 35 ? "Custom AI Architectural Plan" : userPrompt,
-      summary: `Custom architectural floor plan generated for: "${userPrompt}" with verified circulation, daylighting apertures, and standard clearances.`,
-      dimensions: is4BHK ? "29.0m × 27.0m" : isCompact ? "19.0m × 16.0m" : "27.0m × 24.0m",
-      totalAreaM2: is4BHK ? 340 : isCompact ? 85 : 210,
-      elements: generatedElements,
-    });
   });
 
   // AI Chat Route
   app.post("/api/ai/chat", async (req, res) => {
     const { messages, canvasState } = req.body || {};
     const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        error:
+          "Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings → Secrets to talk with ARIA.",
+      });
+    }
 
-    // Extract the latest user query text
     let latestUserQuery = "";
     if (Array.isArray(messages)) {
       for (let i = messages.length - 1; i >= 0; i--) {
@@ -667,78 +401,76 @@ Output ONLY valid JSON.`;
       }
     }
 
-    if (ai) {
-      try {
-        const rawTurns: Array<{ role: "user" | "model"; text: string }> = [];
+    try {
+      const rawTurns: Array<{ role: "user" | "model"; text: string }> = [];
 
-        if (Array.isArray(messages)) {
-          for (let i = 0; i < messages.length; i++) {
-            const msg = messages[i];
-            const text = (msg.content || "").trim();
-            if (!text) continue;
-
-            const role = msg.role === "user" ? "user" : "model";
-            rawTurns.push({ role, text });
-          }
+      if (Array.isArray(messages)) {
+        for (let i = 0; i < messages.length; i++) {
+          const msg = messages[i];
+          const text = (msg.content || "").trim();
+          if (!text) continue;
+          const role = msg.role === "user" ? "user" : "model";
+          rawTurns.push({ role, text });
         }
-
-        // Skip leading non-user turns so the history starts with a user turn
-        while (rawTurns.length > 0 && rawTurns[0].role !== "user") {
-          rawTurns.shift();
-        }
-
-        // If no user turns left, create one from latest query or default greeting
-        if (rawTurns.length === 0) {
-          rawTurns.push({
-            role: "user",
-            text: latestUserQuery || "Hello ARIA, please review my architectural floor plan and advise me on layout and room flow.",
-          });
-        }
-
-        // Attach canvas state to the last user turn
-        const lastIndex = rawTurns.length - 1;
-        if (rawTurns[lastIndex].role === "user" && canvasState) {
-          rawTurns[lastIndex].text = `[CURRENT CANVAS STATE: ${JSON.stringify(canvasState)}]\n\n${rawTurns[lastIndex].text}`;
-        }
-
-        // Merge consecutive turns with the same role to ensure strict alternating sequence
-        const formattedContents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
-
-        for (const turn of rawTurns) {
-          const lastContent = formattedContents[formattedContents.length - 1];
-          if (lastContent && lastContent.role === turn.role) {
-            lastContent.parts.push({ text: turn.text });
-          } else {
-            formattedContents.push({
-              role: turn.role,
-              parts: [{ text: turn.text }],
-            });
-          }
-        }
-
-        const response = await callGeminiWithRetry(async () => {
-          return await ai.models.generateContent({
-            model: "gemini-2.5-flash",
-            contents: formattedContents,
-            config: {
-              systemInstruction: ARIA_SYSTEM_INSTRUCTION,
-              temperature: 0.7,
-            },
-          });
-        });
-
-        const replyText = response?.text;
-        if (replyText) {
-          return res.json({ text: replyText });
-        }
-      } catch (error: any) {
-        console.warn("Gemini Chat note (engaging architectural advisory fallback):", error?.message || error);
       }
-    }
 
-    // Seamlessly fallback to architectural expert logic
-    const fallbackText = generateArchitecturalFallback(latestUserQuery, canvasState);
-    return res.json({ text: fallbackText });
+      while (rawTurns.length > 0 && rawTurns[0].role !== "user") {
+        rawTurns.shift();
+      }
+
+      if (rawTurns.length === 0) {
+        rawTurns.push({
+          role: "user",
+          text:
+            latestUserQuery ||
+            "Hello ARIA, please review my architectural floor plan and advise me on layout and room flow.",
+        });
+      }
+
+      const lastIndex = rawTurns.length - 1;
+      if (rawTurns[lastIndex].role === "user" && canvasState) {
+        rawTurns[lastIndex].text = `[CURRENT CANVAS STATE: ${JSON.stringify(
+          canvasState
+        )}]\n\n${rawTurns[lastIndex].text}`;
+      }
+
+      const formattedContents: Array<{
+        role: "user" | "model";
+        parts: Array<{ text: string }>;
+      }> = [];
+
+      for (const turn of rawTurns) {
+        const lastContent = formattedContents[formattedContents.length - 1];
+        if (lastContent && lastContent.role === turn.role) {
+          lastContent.parts.push({ text: turn.text });
+        } else {
+          formattedContents.push({
+            role: turn.role,
+            parts: [{ text: turn.text }],
+          });
+        }
+      }
+
+      const response = await callGeminiWithRetry(async () => {
+        return await ai.models.generateContent({
+          model: "gemini-4-hydrogen",
+          contents: formattedContents,
+          config: {
+            systemInstruction: ARIA_SYSTEM_INSTRUCTION,
+          },
+        });
+      });
+
+      const replyText = response?.text;
+      if (!replyText) {
+        return res.status(502).json({ error: "Gemini returned an empty response." });
+      }
+      return res.json({ text: replyText });
+    } catch (error: any) {
+      console.error("Gemini Chat AI error:", error?.message || error);
+      const formatted = formatGeminiError(error);
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
   });
 
   // Vite middleware for development

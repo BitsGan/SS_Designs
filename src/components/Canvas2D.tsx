@@ -79,8 +79,39 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
   const panStartRef = useRef<Point>({ x: 0, y: 0 });
   const startPosRef = useRef<Point>({ x: 0, y: 0 });
   const dragOffsetRef = useRef<Point>({ x: 0, y: 0 });
-  const polyPointsRef = useRef<Point[]>([]);
-  const freehandPointsRef = useRef<Point[]>([]);
+  const spacePressedRef = useRef<boolean>(false);
+  const activePolyIdRef = useRef<string | null>(null);
+  const activeFreehandIdRef = useRef<string | null>(null);
+
+  // Track Spacebar for Space+Drag canvas panning
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) {
+        spacePressedRef.current = true;
+      }
+      if (e.key === 'Escape' && activePolyIdRef.current) {
+        activePolyIdRef.current = null;
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        spacePressedRef.current = false;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
+
+  // Reset active polygon draft if switching away from poly tool
+  useEffect(() => {
+    if (currentTool !== 'poly') {
+      activePolyIdRef.current = null;
+    }
+  }, [currentTool]);
 
   // Utility to calculate snap coordinate
   const snap = useCallback(
@@ -1037,6 +1068,103 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         ctx.font = '9px "DM Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillText(`${distM}m`, (el.x1 + el.x2) / 2, (el.y1 + el.y2) / 2 - 4);
+      } else if (el.type === 'circle' && el.x2 !== undefined && el.y2 !== undefined) {
+        const cx = (el.x1 + el.x2) / 2;
+        const cy = (el.y1 + el.y2) / 2;
+        const rx = Math.max(6, Math.abs(el.x2 - el.x1) / 2);
+        const ry = Math.max(6, Math.abs(el.y2 - el.y1) / 2);
+        ctx.fillStyle = isSel ? 'rgba(245, 158, 11, 0.16)' : palette.roomFill('living');
+        ctx.strokeStyle = isSel ? '#f59e0b' : el.color || palette.wallStroke;
+        ctx.lineWidth = el.lineWidth || strokeWidth;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (el.type === 'column' && el.x2 !== undefined && el.y2 !== undefined) {
+        const sx = Math.min(el.x1, el.x2);
+        const sy = Math.min(el.y1, el.y2);
+        const sw = Math.max(12, Math.abs(el.x2 - el.x1));
+        const sh = Math.max(12, Math.abs(el.y2 - el.y1));
+        ctx.fillStyle = isSel ? 'rgba(245, 158, 11, 0.35)' : palette.wallFill;
+        ctx.strokeStyle = isSel ? '#f59e0b' : palette.wallStroke;
+        ctx.lineWidth = 2;
+        ctx.fillRect(sx, sy, sw, sh);
+        ctx.strokeRect(sx, sy, sw, sh);
+        // Structural column cross-brace
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + sw, sy + sh);
+        ctx.moveTo(sx + sw, sy);
+        ctx.lineTo(sx, sy + sh);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else if (el.type === 'arrow' && el.x2 !== undefined && el.y2 !== undefined) {
+        const dx = el.x2 - el.x1;
+        const dy = el.y2 - el.y1;
+        const angle = Math.atan2(dy, dx);
+        const headLen = 11;
+        ctx.strokeStyle = isSel ? '#f59e0b' : el.color || '#4fc3f7';
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.lineWidth = el.lineWidth || strokeWidth;
+        ctx.beginPath();
+        ctx.moveTo(el.x1, el.y1);
+        ctx.lineTo(el.x2, el.y2);
+        ctx.stroke();
+        if (Math.hypot(dx, dy) > 4) {
+          ctx.beginPath();
+          ctx.moveTo(el.x2, el.y2);
+          ctx.lineTo(el.x2 - headLen * Math.cos(angle - Math.PI / 6), el.y2 - headLen * Math.sin(angle - Math.PI / 6));
+          ctx.lineTo(el.x2 - headLen * Math.cos(angle + Math.PI / 6), el.y2 - headLen * Math.sin(angle + Math.PI / 6));
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (el.type === 'arc' && el.x2 !== undefined && el.y2 !== undefined) {
+        const midX = (el.x1 + el.x2) / 2;
+        const midY = (el.y1 + el.y2) / 2;
+        const dx = el.x2 - el.x1;
+        const dy = el.y2 - el.y1;
+        const ctrlX = midX - dy * 0.4;
+        const ctrlY = midY + dx * 0.4;
+        ctx.strokeStyle = isSel ? '#f59e0b' : el.color || '#4fc3f7';
+        ctx.lineWidth = el.lineWidth || strokeWidth;
+        ctx.beginPath();
+        ctx.moveTo(el.x1, el.y1);
+        ctx.quadraticCurveTo(ctrlX, ctrlY, el.x2, el.y2);
+        ctx.stroke();
+      } else if (el.type === 'poly' && el.points && el.points.length > 0) {
+        ctx.strokeStyle = isSel ? '#f59e0b' : el.color || palette.wallStroke;
+        ctx.fillStyle = isSel ? 'rgba(245, 158, 11, 0.15)' : palette.roomFill('living');
+        ctx.lineWidth = el.lineWidth || strokeWidth;
+        ctx.beginPath();
+        ctx.moveTo(el.points[0].x, el.points[0].y);
+        for (let i = 1; i < el.points.length; i++) {
+          ctx.lineTo(el.points[i].x, el.points[i].y);
+        }
+        if (el.closed && el.points.length >= 3) {
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.stroke();
+        // Vertex markers while drafting or selected
+        if (isSel || el.id === activePolyIdRef.current) {
+          ctx.fillStyle = '#f59e0b';
+          el.points.forEach((pt) => {
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 3.5 / zoomLevel, 0, Math.PI * 2);
+            ctx.fill();
+          });
+        }
+      } else if (el.type === 'freehand' && el.points && el.points.length > 0) {
+        ctx.strokeStyle = isSel ? '#f59e0b' : el.color || '#4fc3f7';
+        ctx.lineWidth = el.lineWidth || strokeWidth;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(el.points[0].x, el.points[0].y);
+        for (let i = 1; i < el.points.length; i++) {
+          ctx.lineTo(el.points[i].x, el.points[i].y);
+        }
+        ctx.stroke();
       } else if (el.type === 'text' && el.label) {
         ctx.fillStyle = renderStyle === 'sketch' || theme === 'light' ? palette.label : el.color || palette.label;
         ctx.font = '12px "DM Sans", sans-serif';
@@ -1186,7 +1314,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
   // Mouse Down Event Handler
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     // Middle mouse button or Spacebar held = Pan
-    if (e.button === 1 || e.spaceKey) {
+    if (e.button === 1 || spacePressedRef.current) {
       isPanningRef.current = true;
       panStartRef.current = { x: e.clientX - panOffset.x, y: e.clientY - panOffset.y };
       return;
@@ -1198,7 +1326,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     onUpdateStatusCoords(Math.round(pos.rx), Math.round(pos.ry));
 
     // 1. Check if clicking on a resize handle of selected element
-    if (selectedElementId) {
+    if (selectedElementId && currentTool === 'select') {
       const selEl = elements.find((el) => el.id === selectedElementId);
       if (selEl) {
         const bounds = getBounds(selEl);
@@ -1247,33 +1375,110 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     }
 
     // 3. Drawing Tools
+    if (currentTool === 'poly') {
+      sound.playClick();
+      if (!activePolyIdRef.current) {
+        saveHistory();
+        const polyId = 'poly_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        activePolyIdRef.current = polyId;
+        const newPoly: CanvasElement = {
+          id: polyId,
+          type: 'poly',
+          x1: pos.x,
+          y1: pos.y,
+          points: [{ x: pos.x, y: pos.y }],
+          closed: false,
+          color: currentColor,
+          lineWidth: strokeWidth,
+          layer: activeLayer,
+        };
+        setElements((prev) => [...prev, newPoly]);
+        onSelectElement(newPoly);
+      } else {
+        const polyId = activePolyIdRef.current;
+        let closedNow = false;
+        setElements((prev) =>
+          prev.map((el) => {
+            if (el.id !== polyId) return el;
+            const pts = el.points || [];
+            if (pts.length >= 3 && Math.hypot(pos.x - pts[0].x, pos.y - pts[0].y) <= 14) {
+              closedNow = true;
+              return { ...el, closed: true };
+            }
+            return { ...el, points: [...pts, { x: pos.x, y: pos.y }] };
+          })
+        );
+        if (closedNow) {
+          activePolyIdRef.current = null;
+          sound.playSnap();
+        }
+      }
+      return;
+    }
+
     isDrawingRef.current = true;
     startPosRef.current = pos;
     saveHistory();
     sound.playClick();
 
     if (currentTool === 'freehand') {
-      freehandPointsRef.current = [{ x: pos.x, y: pos.y }];
-    } else if (currentTool === 'poly') {
-      polyPointsRef.current.push({ x: pos.x, y: pos.y });
+      const freeId = 'free_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      activeFreehandIdRef.current = freeId;
+      const newFree: CanvasElement = {
+        id: freeId,
+        type: 'freehand',
+        x1: pos.rx,
+        y1: pos.ry,
+        points: [{ x: pos.rx, y: pos.ry }],
+        color: currentColor,
+        lineWidth: strokeWidth,
+        layer: activeLayer,
+      };
+      setElements((prev) => [...prev, newFree]);
+      onSelectElement(newFree);
     } else {
-      // Create new draft element
       const newEl: CanvasElement = {
         id: 'el_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
         type: currentTool,
         x1: pos.x,
         y1: pos.y,
-        x2: pos.x,
-        y2: pos.y,
+        x2: currentTool === 'text' ? undefined : pos.x,
+        y2: currentTool === 'text' ? undefined : pos.y,
         color: currentColor,
         lineWidth: strokeWidth,
         layer: activeLayer,
-        label: currentTool === 'room' ? 'ROOM' : undefined,
-        roomType: currentTool === 'room' ? 'bedroom' : undefined,
+        label:
+          currentTool === 'room'
+            ? 'ROOM'
+            : currentTool === 'text'
+            ? 'Text Note'
+            : currentTool === 'pool'
+            ? 'SWIMMING POOL'
+            : undefined,
+        roomType: currentTool === 'room' ? 'bedroom' : currentTool === 'pool' ? 'pool' : undefined,
+        furnitureType: currentTool === 'furniture' ? 'sofa_3p' : undefined,
       };
 
       setElements((prev) => [...prev, newEl]);
       onSelectElement(newEl);
+      if (currentTool === 'text') {
+        isDrawingRef.current = false;
+      }
+    }
+  };
+
+  const handleDoubleClick = () => {
+    if (currentTool === 'poly' && activePolyIdRef.current) {
+      const polyId = activePolyIdRef.current;
+      setElements((prev) =>
+        prev.map((el) =>
+          el.id === polyId && (el.points?.length || 0) >= 3
+            ? { ...el, closed: true }
+            : el
+        )
+      );
+      activePolyIdRef.current = null;
+      sound.playSnap();
     }
   };
 
@@ -1321,13 +1526,31 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
             y1: pos.y,
             x2: el.x2 !== undefined ? el.x2 + diffX : undefined,
             y2: el.y2 !== undefined ? el.y2 + diffY : undefined,
+            points: el.points
+              ? el.points.map((pt) => ({ x: pt.x + diffX, y: pt.y + diffY }))
+              : undefined,
           };
         })
       );
       return;
     }
 
-    // Active Drawing
+    // Active Freehand Drawing
+    if (isDrawingRef.current && currentTool === 'freehand' && activeFreehandIdRef.current) {
+      const freeId = activeFreehandIdRef.current;
+      setElements((prev) =>
+        prev.map((el) => {
+          if (el.id !== freeId) return el;
+          const pts = el.points || [];
+          const last = pts[pts.length - 1];
+          if (last && Math.hypot(pos.rx - last.x, pos.ry - last.y) < 3) return el;
+          return { ...el, points: [...pts, { x: pos.rx, y: pos.ry }] };
+        })
+      );
+      return;
+    }
+
+    // Active Shape Drawing
     if (isDrawingRef.current && selectedElementId) {
       setElements((prev) =>
         prev.map((el) => {
@@ -1347,6 +1570,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       isDrawingRef.current = false;
       isDraggingRef.current = false;
       activeHandleRef.current = null;
+      activeFreehandIdRef.current = null;
       sound.playSnap();
     }
   };
@@ -1367,6 +1591,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
+        onDoubleClick={handleDoubleClick}
         className="w-full h-full block cursor-crosshair"
       />
       {/* Style-change wipe overlay (see useStyleWipe) */}

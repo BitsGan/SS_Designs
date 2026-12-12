@@ -21,12 +21,17 @@ import { Canvas2D } from './components/Canvas2D';
 import { RightPanel } from './components/RightPanel';
 import { StatusBar } from './components/StatusBar';
 import { CollapsibleBar, HiddenBarTabs } from './components/CollapsibleBar';
-import { PanelLeftOpen } from 'lucide-react';
+import { CinematicIntro } from './components/CinematicIntro';
+import { AuthPages, AuthMode } from './components/AuthPages';
+import { CloudProjectsModal } from './components/CloudProjectsModal';
+import { PanelLeftOpen, Loader2, MailWarning } from 'lucide-react';
+import { onAuthStateChanged, sendEmailVerification, signOut, User } from 'firebase/auth';
+import { auth, testConnection } from './firebase';
+import { CloudProjectRecord, loadUserProjects, saveProjectToCloud, syncUserProfile } from './services/firebaseService';
 
 // Lazy-load heavy views, modals, and auxiliary controls to optimize initial bundle size
 const View3D = lazy(() => import('./components/View3D').then((m) => ({ default: m.View3D })));
 const AIAssistant = lazy(() => import('./components/AIAssistant').then((m) => ({ default: m.AIAssistant })));
-const CinematicIntro = lazy(() => import('./components/CinematicIntro').then((m) => ({ default: m.CinematicIntro })));
 const VoiceControl = lazy(() => import('./components/VoiceControl').then((m) => ({ default: m.VoiceControl })));
 const GestureControl = lazy(() => import('./components/GestureControl').then((m) => ({ default: m.GestureControl })));
 const SolarVentilationBar = lazy(() => import('./components/SolarVentilationBar').then((m) => ({ default: m.SolarVentilationBar })));
@@ -182,6 +187,129 @@ export default function App() {
 
   // Status Bar Coordinates
   const [cursorCoords, setCursorCoords] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  // Firebase Auth & Cloud Persistence State
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authView, setAuthView] = useState<AuthMode>(() => {
+    const p = window.location.pathname.toLowerCase();
+    return p.includes('register') ? 'register' : 'login';
+  });
+  const [showAuthScreen, setShowAuthScreen] = useState<boolean>(() => {
+    const p = window.location.pathname.toLowerCase();
+    return p.includes('login') || p.includes('register');
+  });
+  const [guestMode, setGuestMode] = useState<boolean>(false);
+  const [isCloudModalOpen, setIsCloudModalOpen] = useState<boolean>(false);
+  const [currentCloudProjectId, setCurrentCloudProjectId] = useState<string | null>(null);
+  const [cloudSaving, setCloudSaving] = useState<boolean>(false);
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
+
+  // Custom React Dialog State (avoids window.prompt / window.confirm in iframe)
+  const [isAddLayerOpen, setIsAddLayerOpen] = useState<boolean>(false);
+  const [newLayerTitle, setNewLayerTitle] = useState<string>('');
+  const [isClearConfirmOpen, setIsClearConfirmOpen] = useState<boolean>(false);
+
+  // Startup Firestore Connection Test + Auth Listener
+  useEffect(() => {
+    testConnection();
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (firebaseUser) {
+        setShowAuthScreen(false);
+        setGuestMode(false);
+        const providerId =
+          firebaseUser.providerData.some((p) => p.providerId === 'google.com')
+            ? 'google.com'
+            : 'password';
+        syncUserProfile(firebaseUser, providerId).catch((err) =>
+          console.warn('Profile sync note:', err)
+        );
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Sync browser back/forward for /login and /register
+  useEffect(() => {
+    const onPopState = () => {
+      const p = window.location.pathname.toLowerCase();
+      if (p.includes('register')) {
+        setAuthView('register');
+        setShowAuthScreen(true);
+      } else if (p.includes('login')) {
+        setAuthView('login');
+        setShowAuthScreen(true);
+      } else if (user || guestMode) {
+        setShowAuthScreen(false);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [user, guestMode]);
+
+  const navigateAuthMode = useCallback((mode: AuthMode) => {
+    setAuthView(mode);
+    setShowAuthScreen(true);
+    const targetPath = mode === 'register' ? '/register' : '/login';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+  }, []);
+
+  const exitAuthToStudio = useCallback(() => {
+    setShowAuthScreen(false);
+    if (window.location.pathname === '/login' || window.location.pathname === '/register') {
+      window.history.pushState({}, '', '/');
+    }
+  }, []);
+
+  const handleSignOut = async () => {
+    sound.playClick();
+    await signOut(auth);
+    setCurrentCloudProjectId(null);
+    setGuestMode(false);
+    navigateAuthMode('login');
+  };
+
+  // Load most recent cloud project once verified user signs in (if canvas still has default draft or unchanged)
+  useEffect(() => {
+    if (!user || !user.emailVerified) return;
+    let cancelled = false;
+    loadUserProjects(user.uid)
+      .then((list) => {
+        if (cancelled || list.length === 0) return;
+        // Keep current canvas if user already edited, otherwise pre-bind latest cloud id only on user open
+      })
+      .catch((err) => console.warn('Cloud list note:', err));
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  // Debounced auto-save to Firestore when editing an already-linked cloud project
+  useEffect(() => {
+    if (!user || !user.emailVerified || !currentCloudProjectId) return;
+    const timer = window.setTimeout(async () => {
+      try {
+        setCloudSaving(true);
+        await saveProjectToCloud(
+          user,
+          projectMetadata,
+          elements,
+          layers,
+          plotConfig,
+          currentCloudProjectId
+        );
+      } catch (err) {
+        console.warn('Auto-save skipped:', err);
+      } finally {
+        setCloudSaving(false);
+      }
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [user, currentCloudProjectId, projectMetadata, elements, layers, plotConfig]);
 
   // Save current state into history
   const saveHistory = useCallback(() => {
@@ -560,19 +688,25 @@ export default function App() {
 
   // Layer Management
   const handleAddLayer = () => {
-    const name = window.prompt('Enter layer title:', `Layer ${layers.length + 1}`);
-    if (name) {
-      const colors = ['#4fc3f7', '#f59e0b', '#10b981', '#ef4444', '#a78bfa', '#fb7185'];
-      const newLayer: Layer = {
-        id: layers.length,
-        name,
-        color: colors[layers.length % colors.length],
-        visible: true,
-      };
-      setLayers((prev) => [...prev, newLayer]);
-      setActiveLayer(newLayer.id);
-      sound.playSuccess();
-    }
+    setNewLayerTitle(`Layer ${layers.length + 1}`);
+    setIsAddLayerOpen(true);
+  };
+
+  const confirmAddLayer = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newLayerTitle.trim();
+    if (!name) return;
+    const colors = ['#4fc3f7', '#f59e0b', '#10b981', '#ef4444', '#a78bfa', '#fb7185'];
+    const newLayer: Layer = {
+      id: layers.length > 0 ? Math.max(...layers.map((l) => l.id)) + 1 : 0,
+      name,
+      color: colors[layers.length % colors.length],
+      visible: true,
+    };
+    setLayers((prev) => [...prev, newLayer]);
+    setActiveLayer(newLayer.id);
+    setIsAddLayerOpen(false);
+    sound.playSuccess();
   };
 
   const handleToggleLayerVisible = (layerId: number) => {
@@ -584,12 +718,15 @@ export default function App() {
 
   // Clear Canvas
   const handleClear = () => {
-    if (window.confirm('Clear all architectural blueprint elements on canvas?')) {
-      saveHistory();
-      sound.playDelete();
-      setElements([]);
-      setSelectedElementId(null);
-    }
+    setIsClearConfirmOpen(true);
+  };
+
+  const confirmClearCanvas = () => {
+    saveHistory();
+    sound.playDelete();
+    setElements([]);
+    setSelectedElementId(null);
+    setIsClearConfirmOpen(false);
   };
 
   // Export High-Res PNG with Certified Title Block
@@ -666,19 +803,19 @@ export default function App() {
     );
   }, [saveHistory]);
 
-  // Real-time setback validation & auto-tagging
+  // Real-time setback validation & auto-tagging (clears flags when moved back inside bounds)
   useEffect(() => {
     if (!plotConfig) return;
-    const { elements: validatedElements, report } = validateSetbacks(elements, plotConfig);
-    if (report.hasViolations) {
-      const anyDiff = validatedElements.some(
-        (updatedEl, i) => updatedEl.isSetbackViolated !== elements[i]?.isSetbackViolated
-      );
-      if (anyDiff) {
-        setElements(validatedElements);
-      }
+    const { elements: validatedElements } = validateSetbacks(elements, plotConfig);
+    const anyDiff = validatedElements.some(
+      (updatedEl, i) =>
+        updatedEl.isSetbackViolated !== elements[i]?.isSetbackViolated ||
+        updatedEl.setbackViolationAmountM !== elements[i]?.setbackViolationAmountM
+    );
+    if (anyDiff) {
+      setElements(validatedElements);
     }
-  }, [elements.length, plotConfig]);
+  }, [elements, plotConfig]);
 
   // Execute Action triggered from Gemini AI Assistant or Voice Control
   const handleExecuteAIAction = (action: AIActionCommand) => {
@@ -821,12 +958,78 @@ export default function App() {
     return Math.round(canvasSnapshot.totalAreaM2 * 1.18 * 10) / 10;
   }, [canvasSnapshot.totalAreaM2]);
 
+  if (!authReady) {
+    return (
+      <div className="h-screen w-screen bg-[#0d1117] text-slate-200 flex items-center justify-center font-dm-mono text-xs gap-2.5">
+        <Loader2 className="w-4 h-4 animate-spin text-[#4fc3f7]" />
+        <span>Initializing SS Design Studio…</span>
+      </div>
+    );
+  }
+
+  if (showAuthScreen || (!user && !guestMode)) {
+    return (
+      <AuthPages
+        mode={authView}
+        onChangeMode={navigateAuthMode}
+        onSuccess={exitAuthToStudio}
+        onContinueAsGuest={() => {
+          setGuestMode(true);
+          exitAuthToStudio();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex flex-col h-screen w-screen bg-[#0d1117] overflow-hidden select-none font-dm-sans text-slate-100">
       {/* Intro Overlay */}
-      <Suspense fallback={null}>
-        <CinematicIntro />
-      </Suspense>
+      <CinematicIntro />
+
+      {/* Email verification reminder for newly registered email/password accounts */}
+      {user && !user.emailVerified && (
+        <div className="bg-amber-950/70 px-4 py-1.5 text-[11px] font-dm-sans text-amber-200 flex items-center justify-between gap-3 shrink-0 z-30">
+          <div className="flex items-center gap-2 truncate">
+            <MailWarning className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="truncate">
+              {verifyNotice ||
+                `Verify ${user.email} to enable cloud blueprint saving & sync.`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await sendEmailVerification(user);
+                  setVerifyNotice(`Verification link sent to ${user.email}.`);
+                } catch (err: any) {
+                  setVerifyNotice(err?.message || 'Unable to resend link right now.');
+                }
+              }}
+              className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-dm-mono text-[10px] cursor-pointer"
+            >
+              Resend Email
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await user.reload();
+                if (auth.currentUser?.emailVerified) {
+                  setUser({ ...auth.currentUser } as User);
+                  setVerifyNotice(null);
+                  syncUserProfile(auth.currentUser, 'password').catch(() => {});
+                } else {
+                  setVerifyNotice('Email still not verified yet — check your inbox.');
+                }
+              }}
+              className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 font-dm-mono text-[10px] cursor-pointer"
+            >
+              Refresh Status
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Voice Architecture Control Floating Banner */}
       {voiceActive && (
@@ -871,6 +1074,11 @@ export default function App() {
           projectName={projectMetadata.projectName}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          user={user}
+          cloudSaving={cloudSaving}
+          onOpenCloudProjects={() => setIsCloudModalOpen(true)}
+          onOpenAuth={(mode) => navigateAuthMode(mode)}
+          onSignOut={handleSignOut}
         />
         </CollapsibleBar>
       )}
@@ -1135,6 +1343,118 @@ export default function App() {
           />
         )}
       </Suspense>
+
+      <CloudProjectsModal
+        isOpen={isCloudModalOpen}
+        onClose={() => setIsCloudModalOpen(false)}
+        user={user}
+        currentProjectId={currentCloudProjectId}
+        projectMetadata={projectMetadata}
+        elements={elements}
+        layers={layers}
+        plotConfig={plotConfig}
+        onSavedProject={(id) => setCurrentCloudProjectId(id)}
+        onLoadProject={(rec: CloudProjectRecord) => {
+          saveHistory();
+          setElements(rec.elements);
+          if (rec.layers && rec.layers.length > 0) {
+            setLayers(rec.layers);
+          }
+          if (rec.plotConfig) {
+            setPlotConfig(rec.plotConfig);
+          }
+          setProjectMetadata((prev) => ({
+            ...prev,
+            projectName: rec.projectName,
+            clientName: rec.clientName ?? prev.clientName,
+            architectName: rec.architectName ?? prev.architectName,
+            location: rec.location ?? prev.location,
+            scale: rec.scale ?? prev.scale,
+            unit: rec.unit ?? prev.unit,
+            revision: rec.revision ?? prev.revision,
+          }));
+          setCurrentCloudProjectId(rec.id);
+          setSelectedElementId(null);
+        }}
+        onOpenAuth={() => navigateAuthMode('login')}
+        onRefreshUser={async () => {
+          if (auth.currentUser) {
+            await auth.currentUser.reload();
+            setUser({ ...auth.currentUser } as User);
+            if (auth.currentUser.emailVerified) {
+              syncUserProfile(auth.currentUser, 'password').catch(() => {});
+            }
+          }
+        }}
+      />
+
+      {/* Add Layer Modal (replaces window.prompt) */}
+      {isAddLayerOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={confirmAddLayer}
+            className="w-full max-w-sm bg-[#0a0f1d] ring-1 ring-[#1e3a5f] rounded-2xl p-5 space-y-4 shadow-2xl"
+          >
+            <h3 className="font-bebas text-xl tracking-[1.5px] text-[#4fc3f7]">
+              ADD DRAFTING LAYER
+            </h3>
+            <input
+              type="text"
+              autoFocus
+              value={newLayerTitle}
+              onChange={(e) => setNewLayerTitle(e.target.value)}
+              placeholder="Layer title"
+              maxLength={40}
+              className="w-full bg-[#111827] ring-1 ring-[#1e3a5f] focus:ring-[#4fc3f7] rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsAddLayerOpen(false)}
+                className="px-3 py-1.5 rounded-lg bg-[#111827] text-xs text-slate-300 hover:bg-[#1e293b] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-[#4fc3f7] text-[#0d1117] font-semibold text-xs hover:bg-[#38bdf8] cursor-pointer"
+              >
+                Create Layer
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Clear Canvas Confirmation Modal (replaces window.confirm) */}
+      {isClearConfirmOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-[#0a0f1d] ring-1 ring-red-500/40 rounded-2xl p-5 space-y-4 shadow-2xl">
+            <h3 className="font-bebas text-xl tracking-[1.5px] text-red-400">
+              CLEAR CANVAS?
+            </h3>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              This will remove all {elements.length} architectural elements from the current workspace. You can undo with Ctrl+Z.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsClearConfirmOpen(false)}
+                className="px-3 py-1.5 rounded-lg bg-[#111827] text-xs text-slate-300 hover:bg-[#1e293b] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmClearCanvas}
+                className="px-4 py-1.5 rounded-lg bg-red-500 text-white font-semibold text-xs hover:bg-red-600 cursor-pointer"
+              >
+                Clear Canvas
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

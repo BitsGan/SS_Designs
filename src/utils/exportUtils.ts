@@ -62,6 +62,8 @@ export function calculateBOQ(elements: CanvasElement[], currency = '$', ratePerM
   });
 
   const totalAreaSqFt = totalAreaM2 * 10.7639;
+  const rateScale = Math.max(0.1, ratePerM2 / 1250);
+  const scaledRate = (base: number) => Math.round(base * rateScale);
 
   // Generate breakdown items
   const items: BOQItem[] = [
@@ -70,64 +72,64 @@ export function calculateBOQ(elements: CanvasElement[], currency = '$', ratePerM
       item: 'Reinforced Concrete Slab & Footings',
       quantity: Math.round(totalAreaM2 * 10) / 10,
       unit: 'm²',
-      rate: 180,
-      total: Math.round(totalAreaM2 * 180),
+      rate: scaledRate(180),
+      total: Math.round(totalAreaM2 * scaledRate(180)),
     },
     {
       category: 'Superstructure & Walls',
       item: 'Structural Brickwork / Steel Stud Wall Framing',
       quantity: Math.round(totalWallLinearM * 2.8 * 10) / 10, // 2.8m ceiling height
       unit: 'm²',
-      rate: 95,
-      total: Math.round(totalWallLinearM * 2.8 * 95),
+      rate: scaledRate(95),
+      total: Math.round(totalWallLinearM * 2.8 * scaledRate(95)),
     },
     {
       category: 'Fenestration',
       item: 'Solid Core Acoustic Doors & Architectural Hardware',
       quantity: Math.max(1, doorsCount),
       unit: 'sets',
-      rate: 420,
-      total: Math.max(1, doorsCount) * 420,
+      rate: scaledRate(420),
+      total: Math.max(1, doorsCount) * scaledRate(420),
     },
     {
       category: 'Fenestration',
       item: 'Double-Glazed Low-E Thermal Windows',
       quantity: Math.max(1, windowsCount),
       unit: 'units',
-      rate: 550,
-      total: Math.max(1, windowsCount) * 550,
+      rate: scaledRate(550),
+      total: Math.max(1, windowsCount) * scaledRate(550),
     },
     {
       category: 'Interior Finishes',
       item: 'Premium Porcelain Tile & Hardwood Flooring',
       quantity: Math.round(totalAreaM2 * 10) / 10,
       unit: 'm²',
-      rate: 110,
-      total: Math.round(totalAreaM2 * 110),
+      rate: scaledRate(110),
+      total: Math.round(totalAreaM2 * scaledRate(110)),
     },
     {
       category: 'Interior Finishes',
       item: 'Drywall, Skim Coating & Zero-VOC Architectural Paint',
       quantity: Math.round(totalWallLinearM * 2.8 * 2 * 10) / 10, // both sides
       unit: 'm²',
-      rate: 38,
-      total: Math.round(totalWallLinearM * 2.8 * 2 * 38),
+      rate: scaledRate(38),
+      total: Math.round(totalWallLinearM * 2.8 * 2 * scaledRate(38)),
     },
     {
       category: 'MEP Services',
       item: 'Electrical Wiring, Recessed LED Fixtures & Distribution',
       quantity: Math.round(totalAreaM2 * 10) / 10,
       unit: 'm²',
-      rate: 85,
-      total: Math.round(totalAreaM2 * 85),
+      rate: scaledRate(85),
+      total: Math.round(totalAreaM2 * scaledRate(85)),
     },
     {
       category: 'MEP Services',
       item: 'Plumbing Supply, Drainage & Sanitary Rough-Ins',
       quantity: Math.max(1, roomsCount),
       unit: 'zones',
-      rate: 850,
-      total: Math.max(1, roomsCount) * 850,
+      rate: scaledRate(850),
+      total: Math.max(1, roomsCount) * scaledRate(850),
     },
   ];
 

@@ -43,6 +43,7 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
   const [copied, setCopied] = useState<boolean>(false);
   const [auditIssues, setAuditIssues] = useState<DesignAuditIssue[]>([]);
   const [isAuditing, setIsAuditing] = useState<boolean>(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
 
   // Rate multipliers based on currency and grade
   const currencyMultiplier = currency === '₹' ? 85 : currency === '€' ? 0.92 : currency === '£' ? 0.78 : 1;
@@ -84,41 +85,45 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
     return Math.round(totalCarpetAreaM2 * 1.18 * 10) / 10; // includes 18% wall thickness
   }, [totalCarpetAreaM2]);
 
-  // Run AI Design Audit
+  const runAudit = async () => {
+    setIsAuditing(true);
+    setAuditError(null);
+    try {
+      const res = await fetch('/api/ai/design-audit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          canvasState: {
+            rooms: roomSchedules,
+            totalAreaM2: totalCarpetAreaM2,
+            unit: unitMode,
+          },
+          elements,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'AI Design Audit request failed.');
+      }
+      if (Array.isArray(data.issues)) {
+        setAuditIssues(data.issues);
+      }
+    } catch (err: any) {
+      console.warn('Audit fetch error:', err);
+      setAuditError(err?.message || 'Unable to run AI architectural audit.');
+      setAuditIssues([]);
+    } finally {
+      setIsAuditing(false);
+    }
+  };
+
+  // Run AI Design Audit on open
   useEffect(() => {
     if (!isOpen) return;
-
-    const runAudit = async () => {
-      setIsAuditing(true);
-      try {
-        const res = await fetch('/api/ai/design-audit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            canvasState: {
-              rooms: roomSchedules,
-              totalAreaM2: totalCarpetAreaM2,
-              unit: unitMode,
-            },
-            elements,
-          }),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.issues)) {
-            setAuditIssues(data.issues);
-          }
-        }
-      } catch (err) {
-        console.warn('Audit fetch error:', err);
-      } finally {
-        setIsAuditing(false);
-      }
-    };
-
     runAudit();
-  }, [isOpen, elements, roomSchedules, totalCarpetAreaM2, unitMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   // Material Takeoff Breakdown Calculations
   const materialTakeoff = useMemo(() => {
@@ -341,28 +346,8 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     onClick={() => {
-                      setIsAuditing(true);
                       sound.playClick();
-                      fetch('/api/ai/design-audit', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          canvasState: {
-                            rooms: roomSchedules,
-                            totalAreaM2: totalCarpetAreaM2,
-                            unit: unitMode,
-                          },
-                          elements,
-                        }),
-                      })
-                        .then((res) => res.json())
-                        .then((data) => {
-                          if (Array.isArray(data.issues)) {
-                            setAuditIssues(data.issues);
-                          }
-                        })
-                        .catch((err) => console.warn('Re-audit error:', err))
-                        .finally(() => setIsAuditing(false));
+                      runAudit();
                     }}
                     disabled={isAuditing}
                     className="px-3 py-1.5 rounded-lg bg-purple-900/50 hover:bg-purple-800 text-purple-200 border border-purple-500/40 text-xs font-dm-mono flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -372,8 +357,14 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
                   </button>
                   <div className="text-right shrink-0">
                     <span className="text-[10px] font-dm-mono text-slate-400 uppercase">Audit Status</span>
-                    <div className="text-sm font-bold text-emerald-400 font-dm-mono">
-                      {isAuditing ? 'Analyzing...' : auditIssues.length === 0 ? 'Optimal Layout' : `${auditIssues.length} Findings`}
+                    <div className={`text-sm font-bold font-dm-mono ${auditError ? 'text-amber-400' : 'text-emerald-400'}`}>
+                      {isAuditing
+                        ? 'Analyzing...'
+                        : auditError
+                        ? 'AI Offline'
+                        : auditIssues.length === 0
+                        ? 'Optimal Layout'
+                        : `${auditIssues.length} Findings`}
                     </div>
                   </div>
                 </div>
@@ -393,6 +384,17 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
                       Verifying circulation corridors, cross-ventilation fenestration, room adjacency buffers, and furniture clearances.
                     </p>
                   </div>
+                </div>
+              ) : auditError ? (
+                <div className="p-5 bg-red-950/40 ring-1 ring-red-500/40 rounded-xl space-y-2 text-xs text-red-200">
+                  <div className="flex items-center gap-2 font-semibold text-red-300">
+                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                    <span>AI Design Audit Unavailable</span>
+                  </div>
+                  <p className="leading-relaxed text-red-200/90">{auditError}</p>
+                  <p className="text-[11px] text-slate-400">
+                    The Area Calculation, Cost & Materials (BOQ), and Vastu & Solar tabs remain fully active offline.
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-3">
