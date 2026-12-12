@@ -1,6 +1,5 @@
 import express from "express";
 import path from "path";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 
@@ -102,9 +101,8 @@ function formatGeminiError(err: any): { status: number; message: string } {
   return { status: statusCode, message: rawMsg };
 }
 
-async function startServer() {
-  const app = express();
-  const PORT = 3000;
+const app = express();
+const PORT = 3000;
 
   app.use(express.json({ limit: "10mb" }));
 
@@ -473,8 +471,10 @@ CRITICAL RULES:
     }
   });
 
+async function startServer() {
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
@@ -493,4 +493,9 @@ CRITICAL RULES:
   });
 }
 
-startServer();
+// On Vercel the app is served by api/index.ts, so only start a server elsewhere
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;
