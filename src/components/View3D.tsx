@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { CanvasElement, SolarVentilationState, PlotConfiguration } from '../types';
+import { CanvasElement, SolarVentilationState, PlotConfiguration, RenderStyle } from '../types';
+import { RENDER_STYLE_OPTIONS } from '../utils/renderThemes';
+import { applyRenderStyle3D } from '../utils/style3d';
 import {
   Compass,
   Footprints,
@@ -50,7 +52,8 @@ interface View3DProps {
   autoRotate: boolean;
   isWalkthrough?: boolean;
   onToggleWalkthrough?: () => void;
-  renderMode?: 'holographic' | 'realistic';
+  renderStyle?: RenderStyle;
+  onSetRenderStyle?: (style: RenderStyle) => void;
   solarState?: SolarVentilationState;
   plotConfig?: PlotConfiguration;
   onToggleInteractiveState?: (id: string, prop?: 'isOpen' | 'isOn' | 'waterActive') => void;
@@ -65,7 +68,8 @@ export const View3D: React.FC<View3DProps> = ({
   autoRotate,
   isWalkthrough = false,
   onToggleWalkthrough,
-  renderMode = 'realistic',
+  renderStyle = 'realistic' as RenderStyle,
+  onSetRenderStyle,
   solarState,
   plotConfig,
   onToggleInteractiveState,
@@ -85,7 +89,6 @@ export const View3D: React.FC<View3DProps> = ({
 
   const [radarPos, setRadarPos] = useState({ x: 0, z: 0, angle: 0 });
   const [showCeiling, setShowCeiling] = useState(false);
-  const [active3DStyle, setActive3DStyle] = useState<'holographic' | 'realistic'>(renderMode);
   const [isColorCodedRooms, setIsColorCodedRooms] = useState(false);
   const [showRoomBadges, setShowRoomBadges] = useState(true);
   const [selectedFloorLevel, setSelectedFloorLevel] = useState<number | 'all'>('all');
@@ -95,10 +98,6 @@ export const View3D: React.FC<View3DProps> = ({
     if (typeof window === 'undefined') return false;
     return window.innerWidth < 768 || (navigator.hardwareConcurrency != null && navigator.hardwareConcurrency <= 4);
   });
-
-  useEffect(() => {
-    setActive3DStyle(renderMode);
-  }, [renderMode]);
 
   useEffect(() => {
     currentRotYRef.current = (rotY * Math.PI) / 180;
@@ -129,7 +128,8 @@ export const View3D: React.FC<View3DProps> = ({
     const height = container.clientHeight || 500;
 
     // Palette & Materials
-    const isRealistic = active3DStyle === 'realistic';
+    // Blueprint is the hologram; every other style starts from the detailed model
+    const isRealistic = renderStyle !== 'blueprint';
     const bg3d = isRealistic ? 0x0b1120 : 0x03060c;
 
     const scene = new THREE.Scene();
@@ -283,6 +283,8 @@ export const View3D: React.FC<View3DProps> = ({
       scene.add(compoundObj);
       scene.add(setbackObj);
     }
+
+    applyRenderStyle3D(scene, renderStyle);
 
     // Pointer Drag & Mouse Look Controls with 3D Raycasting Interaction
     let mouseDownPos = { x: 0, y: 0 };
@@ -486,7 +488,7 @@ export const View3D: React.FC<View3DProps> = ({
     rotY,
     autoRotate,
     isWalkthrough,
-    active3DStyle,
+    renderStyle,
     solarState,
     plotConfig,
     showCeiling,
@@ -500,6 +502,30 @@ export const View3D: React.FC<View3DProps> = ({
   return (
     <div className="w-full h-full relative overflow-hidden select-none bg-[#0a0f1d]">
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+
+      {/* Render style switcher */}
+      {onSetRenderStyle && (
+        <div className={`absolute ${isWalkthrough ? 'bottom-20' : 'bottom-4'} left-1/2 -translate-x-1/2 z-20 flex flex-wrap justify-center gap-1.5 w-max max-w-[calc(100%-2rem)] select-none`}>
+          {RENDER_STYLE_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={renderStyle === option.id}
+              onClick={() => {
+                sound.playClick();
+                onSetRenderStyle(option.id);
+              }}
+              className={`px-3.5 py-1.5 rounded-full border text-[11px] font-dm-sans font-medium whitespace-nowrap shadow-lg transition-colors duration-200 cursor-pointer ${
+                renderStyle === option.id
+                  ? 'bg-[#4cc0ee] border-[#4cc0ee] text-[#08111f]'
+                  : 'bg-[#0f1626]/95 border-[#22304d] text-slate-400 hover:text-slate-100 hover:border-[#3b5278]'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Top Controls Overlay */}
       <div className="absolute top-4 left-4 z-20 flex items-center gap-2 flex-wrap max-w-[calc(100%-2rem)]">
@@ -519,22 +545,6 @@ export const View3D: React.FC<View3DProps> = ({
             <span>{isWalkthrough ? 'Exit Walkthrough (ESC)' : 'Start 1st-Person Walkthrough'}</span>
           </button>
         )}
-
-        {/* Realistic / Hologram Switcher */}
-        <button
-          onClick={() => {
-            sound.playClick();
-            setActive3DStyle((prev) => (prev === 'realistic' ? 'holographic' : 'realistic'));
-          }}
-          className={`px-3 py-1.5 rounded-xl text-xs font-dm-mono border transition-all cursor-pointer flex items-center gap-1.5 ${
-            active3DStyle === 'realistic'
-              ? 'bg-amber-500/10 border-amber-500/50 text-amber-300 hover:bg-amber-500/20 shadow-lg shadow-amber-500/10'
-              : 'bg-cyan-500/10 border-cyan-500/50 text-cyan-300 hover:bg-cyan-500/20 shadow-lg shadow-cyan-500/10'
-          }`}
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>{active3DStyle === 'realistic' ? 'Mode: Realistic 3D' : 'Mode: Holographic 3D'}</span>
-        </button>
 
         {/* Room Color Variation Toggle */}
         <button
