@@ -168,6 +168,8 @@ export interface ChatMessage {
 }
 
 export interface CanvasSnapshot {
+  items?: Array<{ id: string; type: string; label?: string; x: number; y: number; width: number; height: number }>;
+  plot?: PlotConfiguration;
   elementCount: number;
   currentTool: ToolType;
   renderStyle: RenderStyle;
@@ -240,9 +242,23 @@ export interface MaterialTakeoffEstimate {
 }
 
 export interface AIActionCommand {
+  // Editing fields, in meters
+  id?: string;
+  x?: number;
+  y?: number;
+  dx?: number;
+  dy?: number;
+  width?: number;
+  height?: number;
   type:
     | 'addRoom'
     | 'addFurniture'
+    | 'moveElement'
+    | 'resizeElement'
+    | 'deleteElement'
+    | 'startWalkthrough'
+    | 'openGenerator'
+    | 'openAnalysis'
     | 'setTool'
     | 'setStyle'
     | 'setMode'

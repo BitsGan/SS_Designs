@@ -24,19 +24,30 @@ YOUR CAPABILITIES:
 4. Execute canvas actions by including special JSON commands in your response (see below)
 5. Suggest improvements, flag issues, recommend proper architectural dimensions
 
-CANVAS ACTIONS — you can execute real actions by ending your response with a JSON code block like:
+CANVAS ACTIONS — you can execute real actions by ending your response with a code block like this, one action per line:
 \`\`\`action
 {"type":"addRoom","roomType":"bedroom","label":"MASTER BEDROOM"}
-{"type":"addRoom","roomType":"bathroom","label":"EN-SUITE"}
-{"type":"setTool","tool":"wall"}
-{"type":"setStyle","style":"realistic"}
-{"type":"setMode","mode":"3d"}
-{"type":"undo"}
-{"type":"clearAll"}
 \`\`\`
-Only include actions when the user explicitly asks you to build, add, change mode, or clear something.
+Only include actions when the user asks you to build, change, move, remove or switch something.
+If a design request lacks key requirements (such as bedroom count or plot size), ask one short question first.
+Before proposing a layout, check that rooms do not overlap and that doors and circulation make sense.
 
 TONE: Professional, intelligent, inspiring, yet warm and succinct. Max 2-3 short paragraphs unless providing a step-by-step layout guide. Use crisp architectural terminology (e.g., clearance, fenestration, sightlines, circulation corridor).`;
+
+// What ARIA and voice control are allowed to do. Distances are in meters.
+const ACTION_GUIDE = `EDITING THE PLAN
+The canvas state lists "items" with id, type, label, x, y (top-left corner), width and height in meters. x grows to the east (right) and y grows downward. Use these positions to judge adjacency and overlap.
+Available actions, one JSON object each:
+{"type":"addRoom","roomType":"bedroom|living|kitchen|bathroom|dining|garage|office|pool|patio|balcony|hallway|closet|garden","label":"NAME","x":0,"y":0,"width":4,"height":3}
+{"type":"addFurniture","furnitureType":"bed_king|bed_single|wardrobe|sofa_3p|sofa_l|armchair|coffee_table|tv_unit|dining_6p|dining_4p|kitchen_island|stove|fridge|bathtub|toilet|shower|vanity|desk|meeting_table|car|suv|plant_tree|sun_lounger","x":0,"y":0}
+{"type":"moveElement","id":"ID","dx":1,"dy":0}
+{"type":"resizeElement","id":"ID","width":4,"height":3}
+{"type":"deleteElement","id":"ID"}
+{"type":"setMode","mode":"blueprint|realistic|3d"}
+{"type":"setTool","tool":"select|room|wall|door|window"}
+{"type":"setStyle","style":"blueprint|wireframe|sketch|realistic|night|xray"}
+{"type":"autoFurnish"} {"type":"undo"} {"type":"clearAll"} {"type":"startWalkthrough"} {"type":"openGenerator"} {"type":"openAnalysis"}
+Rules: use only ids that appear in the canvas state. When placing or moving rooms, share walls with neighbours and do not overlap other rooms. If it is unclear which item is meant, ask instead of acting.`;
 
 // Helper to get Gemini Client lazily
 function getGeminiClient(): GoogleGenAI | null {
@@ -501,6 +512,59 @@ CRITICAL RULES:
     }
   });
 
+  // Turns a spoken sentence into plan actions plus a short spoken reply
+  app.post("/api/ai/voice-command", async (req, res) => {
+    const userId = await verifyFirebaseToken(req.headers.authorization);
+    if (!userId) {
+      return res.status(401).json({ error: "Please sign in to use voice commands." });
+    }
+    if (isRateLimited(`command:${userId}`)) {
+      return res.status(429).json({ error: "Too many voice commands. Wait a minute and try again." });
+    }
+
+    const { text, canvasState, history } = req.body || {};
+    const canvas = JSON.stringify(canvasState || {});
+    if (typeof text !== "string" || !text.trim() || text.length > 500 || canvas.length > 60_000) {
+      return res.status(400).json({ error: "That command or floor plan is too long." });
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({ error: "AI is temporarily unavailable." });
+    }
+
+    try {
+      const response = await generateWithFallback(ai, {
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: `CANVAS STATE: ${canvas}\nEARLIER EXCHANGES: ${JSON.stringify(
+                  Array.isArray(history) ? history.slice(-4) : []
+                ).slice(0, 2000)}\nSPOKEN COMMAND: ${text}`,
+              },
+            ],
+          },
+        ],
+        config: {
+          systemInstruction: `You are the voice control of a floor plan editor. Work out what the user means, even with speech recognition mistakes.\n\n${ACTION_GUIDE}\n\nReply with JSON only: {"reply":"one short sentence to be spoken aloud","actions":[...]}. Use an empty actions array to answer a question or ask for clarification.`,
+          responseMimeType: "application/json",
+        },
+      });
+
+      const parsed = JSON.parse(stripJsonFences(response?.text || "{}"));
+      return res.json({
+        reply: String(parsed.reply || "Done."),
+        actions: Array.isArray(parsed.actions) ? parsed.actions.slice(0, 30) : [],
+      });
+    } catch (err: any) {
+      console.error("Voice command error:", err?.message || err);
+      const formatted = formatGeminiError(err);
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
   // AI Chat Route
   app.post("/api/ai/chat", async (req, res) => {
     const { messages, canvasState } = req.body || {};
@@ -575,7 +639,7 @@ CRITICAL RULES:
       const response = await generateWithFallback(ai, {
         contents: formattedContents,
         config: {
-          systemInstruction: ARIA_SYSTEM_INSTRUCTION,
+          systemInstruction: `${ARIA_SYSTEM_INSTRUCTION}\n\n${ACTION_GUIDE}`,
         },
       });
 

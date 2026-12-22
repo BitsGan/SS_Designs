@@ -32,6 +32,7 @@ import { CloudProjectRecord, loadUserProjects, saveProjectToCloud, syncUserProfi
 // Lazy-load heavy views, modals, and auxiliary controls to optimize initial bundle size
 const View3D = lazy(() => import('./components/View3D').then((m) => ({ default: m.View3D })));
 const AIAssistant = lazy(() => import('./components/AIAssistant').then((m) => ({ default: m.AIAssistant })));
+import { applyPlanActions, isEditAction } from './utils/planActions';
 const VoiceControl = lazy(() => import('./components/VoiceControl').then((m) => ({ default: m.VoiceControl })));
 const GestureControl = lazy(() => import('./components/GestureControl').then((m) => ({ default: m.GestureControl })));
 const SolarVentilationBar = lazy(() => import('./components/SolarVentilationBar').then((m) => ({ default: m.SolarVentilationBar })));
@@ -878,36 +879,36 @@ export default function App() {
     }
   };
 
-  // Voice command dispatcher
-  const handleExecuteVoiceCommand = (cmd: {
-    action: string;
-    roomType?: RoomType;
-    tool?: ToolType;
-    mode?: AppMode;
-    prompt?: string;
-  }) => {
-    if (cmd.action === 'addRoom' && cmd.roomType) {
-      handleAddPresetRoom(cmd.roomType);
-    } else if (cmd.action === 'setTool' && cmd.tool) {
-      setCurrentTool(cmd.tool);
-    } else if (cmd.action === 'setMode' && cmd.mode) {
-      handleSetMode(cmd.mode);
-    } else if (cmd.action === 'startWalkthrough') {
-      setAppMode('3d');
-      setIsWalkthrough(true);
-    } else if (cmd.action === 'undo') {
-      handleUndo();
-    } else if (cmd.action === 'clear') {
-      handleClear();
-    } else if (cmd.action === 'openAnalysis') {
-      setIsAnalysisModalOpen(true);
-    } else if (cmd.action === 'openBOQ') {
-      setIsAnalysisModalOpen(true);
-    } else if (cmd.action === 'autoFurnish') {
-      handleAutoFurnish();
-    } else if (cmd.action === 'openGenerator') {
-      setIsAIGeneratorOpen(true);
+  // Runs a batch of AI actions (chat or voice). All plan edits form a single undo step.
+  const handleExecuteAIActions = (actions: AIActionCommand[]) => {
+    const edits = actions.filter(isEditAction);
+    if (edits.length > 0) {
+      const next = applyPlanActions(elements, edits, { color: currentColor, layer: activeLayer });
+      saveHistory();
+      sound.playSuccess();
+      setElements(next);
+      setSelectedElementId(null);
     }
+    actions
+      .filter((a) => !isEditAction(a))
+      .forEach((a) => {
+        if (a.type === 'startWalkthrough') {
+          setAppMode('3d');
+          setIsWalkthrough(true);
+        } else if (a.type === 'openGenerator') {
+          setIsAIGeneratorOpen(true);
+        } else if (a.type === 'openAnalysis') {
+          setIsAnalysisModalOpen(true);
+        } else {
+          handleExecuteAIAction(a);
+        }
+      });
+  };
+
+  // Voice asks for confirmation before wiping the canvas
+  const handleExecuteVoiceActions = (actions: AIActionCommand[]) => {
+    handleExecuteAIActions(actions.filter((a) => a.type !== 'clearAll'));
+    if (actions.some((a) => a.type === 'clearAll')) handleClear();
   };
 
   const selectedElement = useMemo(
@@ -934,7 +935,20 @@ export default function App() {
 
     const totalAreaM2 = roomsList.reduce((sum, r) => sum + r.areaM2, 0);
 
+    const toMeters = (px: number) => Math.round((px / 20) * 10) / 10;
+    const items = elements.slice(0, 150).map((e) => ({
+      id: e.id,
+      type: e.type,
+      label: e.label || e.roomType || e.furnitureType,
+      x: toMeters(Math.min(e.x1, e.x2 ?? e.x1)),
+      y: toMeters(Math.min(e.y1, e.y2 ?? e.y1)),
+      width: toMeters(Math.abs((e.x2 ?? e.x1) - e.x1)),
+      height: toMeters(Math.abs((e.y2 ?? e.y1) - e.y1)),
+    }));
+
     return {
+      items,
+      plot: plotConfig,
       elementCount: elements.length,
       currentTool,
       renderStyle,
@@ -952,7 +966,7 @@ export default function App() {
         ? { type: selectedElement.type, label: selectedElement.label || selectedElement.roomType }
         : null,
     };
-  }, [elements, currentTool, renderStyle, appMode, gridSize, layers, selectedElement, projectMetadata.unit]);
+  }, [elements, currentTool, renderStyle, appMode, gridSize, layers, selectedElement, projectMetadata.unit, plotConfig]);
 
   const builtUpAreaM2 = useMemo(() => {
     return Math.round(canvasSnapshot.totalAreaM2 * 1.18 * 10) / 10;
@@ -1037,7 +1051,8 @@ export default function App() {
           <VoiceControl
             isActive={voiceActive}
             onToggle={() => setVoiceActive(!voiceActive)}
-            onExecuteVoiceCommand={handleExecuteVoiceCommand}
+            canvasSnapshot={canvasSnapshot}
+            onExecuteActions={handleExecuteVoiceActions}
           />
         </Suspense>
       )}
@@ -1277,7 +1292,7 @@ export default function App() {
 
       {/* Floating AI Architectural Assistant */}
       <Suspense fallback={null}>
-        <AIAssistant canvasSnapshot={canvasSnapshot} onExecuteAction={handleExecuteAIAction} />
+        <AIAssistant canvasSnapshot={canvasSnapshot} onExecuteActions={handleExecuteAIActions} />
       </Suspense>
 
       {/* Bottom Status Bar */}

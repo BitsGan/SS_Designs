@@ -1,20 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Mic, MicOff, Volume2, Sparkles, X, CheckCircle2 } from 'lucide-react';
+import { Mic, MicOff, Volume2, VolumeX, Sparkles, X, CheckCircle2 } from 'lucide-react';
 import { sound } from '../utils/audio';
 import { auth } from '../firebase';
 import { recordingToWavBase64 } from '../utils/wavEncoder';
-import { AppMode, RoomType, ToolType } from '../types';
+import { AIActionCommand, CanvasSnapshot } from '../types';
 
 interface VoiceControlProps {
   isActive: boolean;
   onToggle: () => void;
-  onExecuteVoiceCommand: (cmd: {
-    action: string;
-    roomType?: RoomType;
-    tool?: ToolType;
-    mode?: AppMode;
-    prompt?: string;
-  }) => void;
+  canvasSnapshot: CanvasSnapshot;
+  onExecuteActions: (actions: AIActionCommand[]) => void;
 }
 
 // Plain-language causes for SpeechRecognition error codes
@@ -36,7 +31,8 @@ const UNSUPPORTED_ERRORS = ['network', 'service-not-allowed', 'language-not-supp
 export const VoiceControl: React.FC<VoiceControlProps> = ({
   isActive,
   onToggle,
-  onExecuteVoiceCommand,
+  canvasSnapshot,
+  onExecuteActions,
 }) => {
   const [transcript, setTranscript] = useState<string>('');
   const [lastActionFeedback, setLastActionFeedback] = useState<string | null>(null);
@@ -51,9 +47,13 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
   const [recordState, setRecordState] = useState<'idle' | 'recording' | 'sending'>('idle');
   const recorderRef = useRef<MediaRecorder | null>(null);
   const closedRef = useRef(false);
-  // Always call the latest handler, not the one from the render that started listening
-  const commandHandlerRef = useRef(onExecuteVoiceCommand);
-  commandHandlerRef.current = onExecuteVoiceCommand;
+  const [muted, setMuted] = useState(false);
+  // True while the app is talking, so it does not act on its own voice
+  const speakingRef = useRef(false);
+  const busyRef = useRef(false);
+  const historyRef = useRef<Array<{ user: string; reply: string }>>([]);
+  // Recognition callbacks outlive renders, so they call the latest version through this
+  const processCommandRef = useRef<(phrase: string) => void>(() => {});
   const [debugLog, setDebugLog] = useState<string[]>([]);
 
   // Show each step on screen and in the console (last 6 lines)
@@ -127,13 +127,14 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
     };
 
     recognition.onresult = (event: any) => {
+      if (speakingRef.current) return;
       const current = event.resultIndex;
       const text = event.results[current][0].transcript.toLowerCase().trim();
       setTranscript(text);
       if (event.results[current].isFinal) debug(`heard: "${text}"`);
 
       if (event.results[current].isFinal) {
-        processCommand(text);
+        processCommandRef.current(text);
       }
     };
 
@@ -161,6 +162,7 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
     closedRef.current = false;
     return () => {
       closedRef.current = true;
+      window.speechSynthesis?.cancel();
       if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
     };
   }, []);
@@ -182,7 +184,7 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
       const text = String(data.text || '').toLowerCase().trim();
       setTranscript(text);
       debug(text ? `heard: "${text}"` : 'no speech heard');
-      if (text) processCommand(text);
+      if (text) processCommandRef.current(text);
     } catch (e: any) {
       debug(`ERROR ${e?.message || e}`);
     } finally {
@@ -230,74 +232,85 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
     }
   };
 
-  const processCommand = (phrase: string) => {
-    let feedback = '';
+  const speak = (message: string) => {
+    setLastActionFeedback(message);
+    window.setTimeout(() => setLastActionFeedback(null), 6000);
+    const synth = window.speechSynthesis;
+    if (muted || !synth) return;
+    synth.cancel();
+    const utterance = new SpeechSynthesisUtterance(message);
+    utterance.lang = 'en-US';
+    speakingRef.current = true;
+    // Some browsers never fire onend, so also release on a timer
+    const release = () => window.setTimeout(() => (speakingRef.current = false), 500);
+    const timer = window.setTimeout(release, 1500 + message.length * 90);
+    utterance.onend = utterance.onerror = () => {
+      window.clearTimeout(timer);
+      release();
+    };
+    synth.speak(utterance);
+  };
 
-    if (phrase.includes('bedroom')) {
-      commandHandlerRef.current({ action: 'addRoom', roomType: 'bedroom' });
-      feedback = 'Drafting Bedroom';
-    } else if (phrase.includes('living room') || phrase.includes('living')) {
-      commandHandlerRef.current({ action: 'addRoom', roomType: 'living' });
-      feedback = 'Drafting Living Room';
-    } else if (phrase.includes('kitchen')) {
-      commandHandlerRef.current({ action: 'addRoom', roomType: 'kitchen' });
-      feedback = 'Drafting Kitchen';
-    } else if (phrase.includes('bathroom') || phrase.includes('bath')) {
-      commandHandlerRef.current({ action: 'addRoom', roomType: 'bathroom' });
-      feedback = 'Drafting Bathroom';
-    } else if (phrase.includes('pool') || phrase.includes('swimming')) {
-      commandHandlerRef.current({ action: 'addRoom', roomType: 'pool' });
-      feedback = 'Adding Swimming Pool';
-    } else if (phrase.includes('garage') || phrase.includes('parking')) {
-      commandHandlerRef.current({ action: 'addRoom', roomType: 'garage' });
-      feedback = 'Drafting Garage';
-    } else if (phrase.includes('3d') || phrase.includes('hologram')) {
-      commandHandlerRef.current({ action: 'setMode', mode: '3d' });
-      feedback = 'Switched to 3D Holographic View';
-    } else if (phrase.includes('walkthrough') || phrase.includes('walk')) {
-      commandHandlerRef.current({ action: 'startWalkthrough' });
-      feedback = 'Initiating First-Person Walkthrough';
-    } else if (phrase.includes('blueprint') || phrase.includes('2d')) {
-      commandHandlerRef.current({ action: 'setMode', mode: 'blueprint' });
-      feedback = 'Switched to 2D Blueprint View';
-    } else if (phrase.includes('realistic')) {
-      commandHandlerRef.current({ action: 'setMode', mode: 'realistic' });
-      feedback = 'Switched to Realistic Render View';
-    } else if (phrase.includes('door')) {
-      commandHandlerRef.current({ action: 'setTool', tool: 'door' });
-      feedback = 'Selected Door Tool';
-    } else if (phrase.includes('window')) {
-      commandHandlerRef.current({ action: 'setTool', tool: 'window' });
-      feedback = 'Selected Window Tool';
-    } else if (phrase.includes('wall')) {
-      commandHandlerRef.current({ action: 'setTool', tool: 'wall' });
-      feedback = 'Selected Wall Tool';
-    } else if (phrase.includes('undo')) {
-      commandHandlerRef.current({ action: 'undo' });
-      feedback = 'Undid Last Action';
-    } else if (phrase.includes('clear')) {
-      commandHandlerRef.current({ action: 'clear' });
-      feedback = 'Canvas Cleared';
-    } else if (phrase.includes('analyze') || phrase.includes('audit')) {
-      commandHandlerRef.current({ action: 'openAnalysis' });
-      feedback = 'Opening Architectural Audit';
-    } else if (phrase.includes('cost') || phrase.includes('estimate') || phrase.includes('boq')) {
-      commandHandlerRef.current({ action: 'openBOQ' });
-      feedback = 'Opening BOQ & Cost Estimation';
-    } else if (phrase.includes('furnish') || phrase.includes('furniture')) {
-      commandHandlerRef.current({ action: 'autoFurnish' });
-      feedback = 'Smart Auto-Furnishing Floor Plan';
-    } else if (phrase.includes('generate') || phrase.includes('villa') || phrase.includes('create house')) {
-      commandHandlerRef.current({ action: 'openGenerator', prompt: phrase });
-      feedback = 'Opening AI Generative Floorplan Engine';
+  const run = (actions: AIActionCommand[], message: string) => {
+    onExecuteActions(actions);
+    speak(message);
+  };
+
+  // Exact short commands run instantly, without sign-in or AI
+  const runInstant = (phrase: string): boolean => {
+    const p = phrase.replace(/[.!?,]/g, '').trim();
+    if (p === 'undo') run([{ type: 'undo' }], 'Undone.');
+    else if (/^(switch to |show )?3d( view)?$/.test(p)) run([{ type: 'setMode', mode: '3d' }], '3D view.');
+    else if (/^(switch to |show )?(2d|blueprint)( view)?$/.test(p)) run([{ type: 'setMode', mode: 'blueprint' }], 'Blueprint view.');
+    else if (/^(switch to |show )?realistic( view)?$/.test(p)) run([{ type: 'setMode', mode: 'realistic' }], 'Realistic view.');
+    else if (/^auto ?furnish$/.test(p)) run([{ type: 'autoFurnish' }], 'Furnishing the plan.');
+    else if (/^(start )?walk ?through$/.test(p)) run([{ type: 'startWalkthrough' }], 'Starting the walkthrough.');
+    else if (/^(select )?(door|window|wall)( tool)?$/.test(p)) {
+      const tool = p.match(/door|window|wall/)![0] as AIActionCommand['tool'];
+      run([{ type: 'setTool', tool }], `${tool} tool selected.`);
+    } else return false;
+    return true;
+  };
+
+  // Without sign-in only simple "add a room" commands are safe to guess
+  const runAsGuest = (phrase: string) => {
+    const match = phrase.match(/^(?:add )?(?:a |an )?(bedroom|living room|kitchen|bathroom|pool|garage)[.!]?$/);
+    if (!match) {
+      speak('Please sign in to use smart voice commands.');
+      return;
     }
+    const roomType = match[1] === 'living room' ? 'living' : (match[1] as AIActionCommand['roomType']);
+    run([{ type: 'addRoom', roomType }], `Added a ${match[1]}.`);
+  };
 
-    if (feedback) {
-      sound.playSuccess();
-      setLastActionFeedback(`🎙 Command: "${feedback}"`);
-      setTimeout(() => setLastActionFeedback(null), 3500);
+  const processCommand = async (phrase: string) => {
+    if (busyRef.current || runInstant(phrase)) return;
+    if (!auth.currentUser) {
+      runAsGuest(phrase);
+      return;
+    }
+    busyRef.current = true;
+    setLastActionFeedback('Thinking…');
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const res = await fetch('/api/ai/voice-command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ text: phrase, canvasState: canvasSnapshot, history: historyRef.current }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `request failed (${res.status})`);
+      if (closedRef.current) return;
+      historyRef.current = [...historyRef.current.slice(-3), { user: phrase, reply: data.reply }];
+      run(data.actions || [], data.reply);
+    } catch (e: any) {
+      debug(`ERROR ${e?.message || e}`);
+      speak('Sorry, I could not do that. Please try again.');
+    } finally {
+      busyRef.current = false;
     }
   };
+  processCommandRef.current = processCommand;
 
   if (!isActive) return null;
 
@@ -325,7 +338,7 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
             </span>
           </div>
           <div className="text-[11px] font-dm-sans text-slate-300 max-w-xs truncate">
-            {transcript ? `"${transcript}"` : 'Say "Add living room", "Switch to 3D", "Auto furnish"...'}
+            {transcript ? `"${transcript}"` : 'Say "Add a bathroom next to the bedroom", "Delete the kitchen"...'}
           </div>
         </div>
 
@@ -339,6 +352,19 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
             {recordState === 'recording' ? 'Stop' : 'Speak'}
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => {
+            window.speechSynthesis?.cancel();
+            speakingRef.current = false;
+            setMuted(!muted);
+          }}
+          className="p-1 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800 cursor-pointer"
+          title={muted ? 'Turn spoken replies on' : 'Turn spoken replies off'}
+        >
+          {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+        </button>
 
         <button
           onClick={onToggle}

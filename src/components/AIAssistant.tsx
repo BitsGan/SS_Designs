@@ -5,7 +5,7 @@ import { sound } from '../utils/audio';
 
 interface AIAssistantProps {
   canvasSnapshot: CanvasSnapshot;
-  onExecuteAction: (action: AIActionCommand) => void;
+  onExecuteActions: (actions: AIActionCommand[]) => void;
 }
 
 const QUICK_CHIPS = [
@@ -17,7 +17,7 @@ const QUICK_CHIPS = [
   { label: '✋ Gesture controls guide', prompt: 'Explain all the hand gesture controls available in SS Design Studio.' },
 ];
 
-export const AIAssistant: React.FC<AIAssistantProps> = ({ canvasSnapshot, onExecuteAction }) => {
+export const AIAssistant: React.FC<AIAssistantProps> = ({ canvasSnapshot, onExecuteActions }) => {
   const [isOpen, setIsOpen] = useState<boolean>(false);
   const [inputVal, setInputVal] = useState<string>('');
   const [isTyping, setIsTyping] = useState<boolean>(false);
@@ -46,7 +46,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ canvasSnapshot, onExec
 
   const triggerAction = (action: AIActionCommand, label?: string) => {
     sound.playSuccess();
-    onExecuteAction(action);
+    onExecuteActions([action]);
     const actionDesc = label || action.label || (action.type === 'loadTemplate' ? 'Loaded template floor plan' : action.type === 'setMode' ? `Switched to ${action.mode} view` : `Executed ${action.type}`);
     setLastActionNotification(`✦ Applied: ${actionDesc}`);
     setTimeout(() => setLastActionNotification(null), 3500);
@@ -95,14 +95,15 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ canvasSnapshot, onExec
 
       if (actionMatch) {
         const actionLines = actionMatch[1].trim().split('\n').filter((l: string) => l.trim());
+        const actions: AIActionCommand[] = [];
         actionLines.forEach((line: string) => {
           try {
-            const action: AIActionCommand = JSON.parse(line);
-            triggerAction(action);
+            actions.push(JSON.parse(line));
           } catch (e) {
             console.warn('Action parse error:', e);
           }
         });
+        if (actions.length > 0) onExecuteActions(actions);
       }
 
       const aiMsg: ChatMessage = {
