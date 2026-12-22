@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Mic, MicOff, Volume2, Sparkles, X, CheckCircle2 } from 'lucide-react';
 import { sound } from '../utils/audio';
+import { auth } from '../firebase';
+import { recordingToWavBase64 } from '../utils/wavEncoder';
 import { AppMode, RoomType, ToolType } from '../types';
 
 interface VoiceControlProps {
@@ -26,6 +28,11 @@ const SPEECH_ERRORS: Record<string, string> = {
   aborted: 'Listening was interrupted.',
 };
 
+const MAX_RECORDING_MS = 6000;
+
+// Errors meaning the browser's own recognition cannot work, so record instead
+const UNSUPPORTED_ERRORS = ['network', 'service-not-allowed', 'language-not-supported'];
+
 export const VoiceControl: React.FC<VoiceControlProps> = ({
   isActive,
   onToggle,
@@ -35,6 +42,18 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
   const [lastActionFeedback, setLastActionFeedback] = useState<string | null>(null);
   const [isListening, setIsListening] = useState<boolean>(false);
   const recognitionRef = useRef<any>(null);
+  // Brave exposes the speech API but it returns no results, so start in record mode there
+  const [useRecorder, setUseRecorder] = useState<boolean>(
+    () =>
+      Boolean((navigator as any).brave) ||
+      !((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
+  );
+  const [recordState, setRecordState] = useState<'idle' | 'recording' | 'sending'>('idle');
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const closedRef = useRef(false);
+  // Always call the latest handler, not the one from the render that started listening
+  const commandHandlerRef = useRef(onExecuteVoiceCommand);
+  commandHandlerRef.current = onExecuteVoiceCommand;
   const [debugLog, setDebugLog] = useState<string[]>([]);
 
   // Show each step on screen and in the console (last 6 lines)
@@ -49,7 +68,7 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
-    if (!isActive) return;
+    if (!isActive || useRecorder) return;
 
     debug(
       `secure page: ${window.isSecureContext}, speech API: ${Boolean(SpeechRecognition)}, ` +
@@ -61,7 +80,7 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
       .catch(() => debug('microphone permission: unknown'));
 
     if (!SpeechRecognition) {
-      debug('STOPPED: this browser has no speech recognition. Try Google Chrome.');
+      setUseRecorder(true);
       return;
     }
 
@@ -100,6 +119,10 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
       if (event.error !== 'no-speech' && event.error !== 'aborted') {
         stopped = true;
         setIsListening(false);
+        if (UNSUPPORTED_ERRORS.includes(event.error)) {
+          debug('switching to tap-to-speak');
+          setUseRecorder(true);
+        }
       }
     };
 
@@ -131,67 +154,141 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
         // ignore
       }
     };
-  }, [isActive]);
+  }, [isActive, useRecorder]);
+
+  // Release the microphone if the banner closes during a recording
+  useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+      if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+    };
+  }, []);
+
+  const transcribe = async (recording: Blob) => {
+    setRecordState('sending');
+    try {
+      const audio = await recordingToWavBase64(recording);
+      const token = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/ai/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ audio }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `request failed (${res.status})`);
+      if (closedRef.current) return;
+
+      const text = String(data.text || '').toLowerCase().trim();
+      setTranscript(text);
+      debug(text ? `heard: "${text}"` : 'no speech heard');
+      if (text) processCommand(text);
+    } catch (e: any) {
+      debug(`ERROR ${e?.message || e}`);
+    } finally {
+      setRecordState('idle');
+    }
+  };
+
+  const toggleRecording = async () => {
+    if (recordState === 'recording') {
+      recorderRef.current?.stop();
+      return;
+    }
+    if (!auth.currentUser) {
+      debug('ERROR Please sign in to use voice commands in this browser.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      debug('ERROR this browser cannot record audio.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (closedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      const timer = window.setTimeout(() => {
+        if (recorder.state === 'recording') recorder.stop();
+      }, MAX_RECORDING_MS);
+      recorder.ondataavailable = (e) => chunks.push(e.data);
+      recorder.onstop = () => {
+        window.clearTimeout(timer);
+        stream.getTracks().forEach((t) => t.stop());
+        if (!closedRef.current) transcribe(new Blob(chunks, { type: recorder.mimeType }));
+      };
+      recorderRef.current = recorder;
+      recorder.start();
+      setTranscript('');
+      setRecordState('recording');
+      debug('recording');
+    } catch (e: any) {
+      debug(`ERROR microphone: ${e?.name || e}`);
+    }
+  };
 
   const processCommand = (phrase: string) => {
     let feedback = '';
 
     if (phrase.includes('bedroom')) {
-      onExecuteVoiceCommand({ action: 'addRoom', roomType: 'bedroom' });
+      commandHandlerRef.current({ action: 'addRoom', roomType: 'bedroom' });
       feedback = 'Drafting Bedroom';
     } else if (phrase.includes('living room') || phrase.includes('living')) {
-      onExecuteVoiceCommand({ action: 'addRoom', roomType: 'living' });
+      commandHandlerRef.current({ action: 'addRoom', roomType: 'living' });
       feedback = 'Drafting Living Room';
     } else if (phrase.includes('kitchen')) {
-      onExecuteVoiceCommand({ action: 'addRoom', roomType: 'kitchen' });
+      commandHandlerRef.current({ action: 'addRoom', roomType: 'kitchen' });
       feedback = 'Drafting Kitchen';
     } else if (phrase.includes('bathroom') || phrase.includes('bath')) {
-      onExecuteVoiceCommand({ action: 'addRoom', roomType: 'bathroom' });
+      commandHandlerRef.current({ action: 'addRoom', roomType: 'bathroom' });
       feedback = 'Drafting Bathroom';
     } else if (phrase.includes('pool') || phrase.includes('swimming')) {
-      onExecuteVoiceCommand({ action: 'addRoom', roomType: 'pool' });
+      commandHandlerRef.current({ action: 'addRoom', roomType: 'pool' });
       feedback = 'Adding Swimming Pool';
     } else if (phrase.includes('garage') || phrase.includes('parking')) {
-      onExecuteVoiceCommand({ action: 'addRoom', roomType: 'garage' });
+      commandHandlerRef.current({ action: 'addRoom', roomType: 'garage' });
       feedback = 'Drafting Garage';
     } else if (phrase.includes('3d') || phrase.includes('hologram')) {
-      onExecuteVoiceCommand({ action: 'setMode', mode: '3d' });
+      commandHandlerRef.current({ action: 'setMode', mode: '3d' });
       feedback = 'Switched to 3D Holographic View';
     } else if (phrase.includes('walkthrough') || phrase.includes('walk')) {
-      onExecuteVoiceCommand({ action: 'startWalkthrough' });
+      commandHandlerRef.current({ action: 'startWalkthrough' });
       feedback = 'Initiating First-Person Walkthrough';
     } else if (phrase.includes('blueprint') || phrase.includes('2d')) {
-      onExecuteVoiceCommand({ action: 'setMode', mode: 'blueprint' });
+      commandHandlerRef.current({ action: 'setMode', mode: 'blueprint' });
       feedback = 'Switched to 2D Blueprint View';
     } else if (phrase.includes('realistic')) {
-      onExecuteVoiceCommand({ action: 'setMode', mode: 'realistic' });
+      commandHandlerRef.current({ action: 'setMode', mode: 'realistic' });
       feedback = 'Switched to Realistic Render View';
     } else if (phrase.includes('door')) {
-      onExecuteVoiceCommand({ action: 'setTool', tool: 'door' });
+      commandHandlerRef.current({ action: 'setTool', tool: 'door' });
       feedback = 'Selected Door Tool';
     } else if (phrase.includes('window')) {
-      onExecuteVoiceCommand({ action: 'setTool', tool: 'window' });
+      commandHandlerRef.current({ action: 'setTool', tool: 'window' });
       feedback = 'Selected Window Tool';
     } else if (phrase.includes('wall')) {
-      onExecuteVoiceCommand({ action: 'setTool', tool: 'wall' });
+      commandHandlerRef.current({ action: 'setTool', tool: 'wall' });
       feedback = 'Selected Wall Tool';
     } else if (phrase.includes('undo')) {
-      onExecuteVoiceCommand({ action: 'undo' });
+      commandHandlerRef.current({ action: 'undo' });
       feedback = 'Undid Last Action';
     } else if (phrase.includes('clear')) {
-      onExecuteVoiceCommand({ action: 'clear' });
+      commandHandlerRef.current({ action: 'clear' });
       feedback = 'Canvas Cleared';
     } else if (phrase.includes('analyze') || phrase.includes('audit')) {
-      onExecuteVoiceCommand({ action: 'openAnalysis' });
+      commandHandlerRef.current({ action: 'openAnalysis' });
       feedback = 'Opening Architectural Audit';
     } else if (phrase.includes('cost') || phrase.includes('estimate') || phrase.includes('boq')) {
-      onExecuteVoiceCommand({ action: 'openBOQ' });
+      commandHandlerRef.current({ action: 'openBOQ' });
       feedback = 'Opening BOQ & Cost Estimation';
     } else if (phrase.includes('furnish') || phrase.includes('furniture')) {
-      onExecuteVoiceCommand({ action: 'autoFurnish' });
+      commandHandlerRef.current({ action: 'autoFurnish' });
       feedback = 'Smart Auto-Furnishing Floor Plan';
     } else if (phrase.includes('generate') || phrase.includes('villa') || phrase.includes('create house')) {
-      onExecuteVoiceCommand({ action: 'openGenerator', prompt: phrase });
+      commandHandlerRef.current({ action: 'openGenerator', prompt: phrase });
       feedback = 'Opening AI Generative Floorplan Engine';
     }
 
@@ -220,13 +317,28 @@ export const VoiceControl: React.FC<VoiceControlProps> = ({
               Voice Architecture Assistant
             </span>
             <span className="text-[9px] font-dm-mono px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/30">
-              {isListening ? 'Live Listening' : 'Not Listening'}
+              {useRecorder
+                ? { idle: 'Tap to speak', recording: 'Recording', sending: 'Processing' }[recordState]
+                : isListening
+                  ? 'Live Listening'
+                  : 'Not Listening'}
             </span>
           </div>
           <div className="text-[11px] font-dm-sans text-slate-300 max-w-xs truncate">
             {transcript ? `"${transcript}"` : 'Say "Add living room", "Switch to 3D", "Auto furnish"...'}
           </div>
         </div>
+
+        {useRecorder && (
+          <button
+            type="button"
+            onClick={toggleRecording}
+            disabled={recordState === 'sending'}
+            className="px-2 py-1 rounded-md bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-[11px] font-dm-mono cursor-pointer"
+          >
+            {recordState === 'recording' ? 'Stop' : 'Speak'}
+          </button>
+        )}
 
         <button
           onClick={onToggle}

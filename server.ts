@@ -2,6 +2,7 @@ import express from "express";
 import path from "path";
 import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
+import crypto from "crypto";
 
 dotenv.config();
 
@@ -106,6 +107,54 @@ async function generateWithFallback(
       1
     );
   }
+}
+
+// Public Firebase project ID (same value as firebase-applet-config.json)
+const FIREBASE_PROJECT_ID = "gen-lang-client-0646886218";
+const FIREBASE_KEYS_URL =
+  "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+
+// Returns the user ID if the Firebase ID token is genuine and current, otherwise null
+async function verifyFirebaseToken(header: string | undefined): Promise<string | null> {
+  try {
+    const [head, body, signature] = (header || "").replace(/^Bearer /, "").split(".");
+    const decode = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+    const { kid, alg } = decode(head);
+    const claims = decode(body);
+    const now = Math.floor(Date.now() / 1000);
+    if (
+      alg !== "RS256" ||
+      claims.aud !== FIREBASE_PROJECT_ID ||
+      claims.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}` ||
+      !(claims.exp > now) ||
+      !claims.sub
+    ) {
+      return null;
+    }
+    const { keys } = (await (await fetch(FIREBASE_KEYS_URL)).json()) as { keys: any[] };
+    const jwk = keys.find((k) => k.kid === kid);
+    if (!jwk) return null;
+    const valid = crypto.verify(
+      "RSA-SHA256",
+      Buffer.from(`${head}.${body}`),
+      crypto.createPublicKey({ key: jwk, format: "jwk" }),
+      Buffer.from(signature, "base64url")
+    );
+    return valid ? String(claims.sub) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Per-user request limit. Held in memory, so each server instance counts separately.
+const voiceRequests = new Map<string, number[]>();
+function isRateLimited(userId: string, max = 15, windowMs = 60_000): boolean {
+  const now = Date.now();
+  const recent = (voiceRequests.get(userId) || []).filter((t) => now - t < windowMs);
+  const limited = recent.length >= max;
+  if (!limited) recent.push(now);
+  voiceRequests.set(userId, recent);
+  return limited;
 }
 
 function stripJsonFences(raw: string): string {
@@ -404,6 +453,49 @@ CRITICAL RULES:
       });
     } catch (err: any) {
       console.error("Generative CAD AI error:", err?.message || err);
+      const formatted = formatGeminiError(err);
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // Voice transcription for browsers without working speech recognition
+  app.post("/api/ai/transcribe", async (req, res) => {
+    const userId = await verifyFirebaseToken(req.headers.authorization);
+    if (!userId) {
+      return res.status(401).json({ error: "Please sign in to use voice commands." });
+    }
+    if (isRateLimited(userId)) {
+      return res.status(429).json({ error: "Too many voice commands. Wait a minute and try again." });
+    }
+
+    // 16 kHz mono WAV is about 43,000 base64 characters per second
+    const { audio } = req.body || {};
+    if (typeof audio !== "string" || !audio || audio.length > 500_000) {
+      return res.status(400).json({ error: "Recording is missing or too long." });
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({ error: "AI is temporarily unavailable." });
+    }
+
+    try {
+      const response = await generateWithFallback(ai, {
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { inlineData: { mimeType: "audio/wav", data: audio } },
+              {
+                text: "Transcribe this short English voice command. Reply with the spoken words only. If there is no speech, reply with nothing.",
+              },
+            ],
+          },
+        ],
+      });
+      return res.json({ text: (response?.text || "").trim() });
+    } catch (err: any) {
+      console.error("Voice transcription error:", err?.message || err);
       const formatted = formatGeminiError(err);
       return res.status(formatted.status).json({ error: formatted.message });
     }
