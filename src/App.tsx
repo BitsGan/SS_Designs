@@ -68,7 +68,7 @@ const INITIAL_METADATA: ProjectMetadata = {
 };
 
 const INITIAL_PLOT_CONFIG: PlotConfiguration = {
-  widthM: 25,
+  widthM: 45,
   depthM: 30,
   frontSetbackM: 4.5,
   rearSetbackM: 3.0,
