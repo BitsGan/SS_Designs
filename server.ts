@@ -59,13 +59,7 @@ async function callGeminiWithRetry<T>(fn: () => Promise<T>, maxRetries = 2, dela
       return await fn();
     } catch (err: any) {
       lastError = err;
-      const isTransient =
-        err?.status === "UNAVAILABLE" ||
-        err?.message?.includes("503") ||
-        err?.message?.includes("high demand") ||
-        err?.message?.includes("Resource has been exhausted") ||
-        err?.message?.includes("429") ||
-        err?.message?.includes("quota");
+      const isTransient = isTransientError(err);
       if (!isTransient || attempt === maxRetries) {
         throw err;
       }
@@ -74,6 +68,44 @@ async function callGeminiWithRetry<T>(fn: () => Promise<T>, maxRetries = 2, dela
     }
   }
   throw lastError;
+}
+
+// Main model first; the backup is used only when the main one is busy or rate limited
+const PRIMARY_MODEL = "gemini-4-hydrogen";
+const FALLBACK_MODEL = "gemini-3.5-flash-lite";
+
+function isTransientError(err: any): boolean {
+  return (
+    err?.status === 503 ||
+    err?.status === 429 ||
+    err?.status === "UNAVAILABLE" ||
+    Boolean(
+      err?.message?.includes("503") ||
+        err?.message?.includes("high demand") ||
+        err?.message?.includes("Resource has been exhausted") ||
+        err?.message?.includes("429") ||
+        err?.message?.includes("quota")
+    )
+  );
+}
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  params: Omit<Parameters<GoogleGenAI["models"]["generateContent"]>[0], "model">
+) {
+  try {
+    return await callGeminiWithRetry(
+      () => ai.models.generateContent({ ...params, model: PRIMARY_MODEL }),
+      1
+    );
+  } catch (err: any) {
+    if (!isTransientError(err)) throw err;
+    console.warn(`${PRIMARY_MODEL} unavailable, trying ${FALLBACK_MODEL}:`, err?.message || err);
+    return await callGeminiWithRetry(
+      () => ai.models.generateContent({ ...params, model: FALLBACK_MODEL }),
+      1
+    );
+  }
 }
 
 function stripJsonFences(raw: string): string {
@@ -85,7 +117,7 @@ function stripJsonFences(raw: string): string {
 }
 
 function formatGeminiError(err: any): { status: number; message: string } {
-  const rawMsg = err?.message || "Unexpected Gemini AI service error.";
+  const rawMsg = err?.message || "";
   const statusCode =
     typeof err?.status === "number"
       ? err.status
@@ -98,7 +130,12 @@ function formatGeminiError(err: any): { status: number; message: string } {
       : rawMsg.includes("503")
       ? 503
       : 502;
-  return { status: statusCode, message: rawMsg };
+  // Visitors get a short message; the full error is logged by each route
+  const message =
+    statusCode === 429 || statusCode === 503
+      ? "The AI service is busy right now. Please try again in a few minutes."
+      : "AI is temporarily unavailable. Please try again later.";
+  return { status: statusCode, message };
 }
 
 const app = express();
@@ -153,52 +190,49 @@ Evaluate specifically:
 Return a JSON array of architectural audit issues.`;
 
     try {
-      const response = await callGeminiWithRetry(async () => {
-        return await ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: [{ role: "user", parts: [{ text: auditPrompt }] }],
-          config: {
-            systemInstruction:
-              "You are a master licensed architect and building code compliance officer.",
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  id: { type: Type.STRING },
-                  category: {
-                    type: Type.STRING,
-                    enum: [
-                      "circulation",
-                      "connectivity",
-                      "lighting_ventilation",
-                      "dimensions",
-                      "privacy",
-                      "furniture_clearance",
-                    ],
-                  },
-                  severity: { type: Type.STRING, enum: ["high", "moderate", "tip"] },
-                  title: { type: Type.STRING },
-                  description: { type: Type.STRING },
-                  recommendation: { type: Type.STRING },
-                  affectedRoomIds: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
+      const response = await generateWithFallback(ai, {
+        contents: [{ role: "user", parts: [{ text: auditPrompt }] }],
+        config: {
+          systemInstruction:
+            "You are a master licensed architect and building code compliance officer.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                category: {
+                  type: Type.STRING,
+                  enum: [
+                    "circulation",
+                    "connectivity",
+                    "lighting_ventilation",
+                    "dimensions",
+                    "privacy",
+                    "furniture_clearance",
+                  ],
                 },
-                required: [
-                  "id",
-                  "category",
-                  "severity",
-                  "title",
-                  "description",
-                  "recommendation",
-                ],
+                severity: { type: Type.STRING, enum: ["high", "moderate", "tip"] },
+                title: { type: Type.STRING },
+                description: { type: Type.STRING },
+                recommendation: { type: Type.STRING },
+                affectedRoomIds: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
               },
+              required: [
+                "id",
+                "category",
+                "severity",
+                "title",
+                "description",
+                "recommendation",
+              ],
             },
           },
-        });
+        },
       });
 
       const rawText = stripJsonFences(response?.text || "[]");
@@ -238,103 +272,100 @@ CRITICAL RULES:
 6. Use layer: 0 for rooms & pools, layer: 1 for walls, doors, windows, layer: 3 for furniture.`;
 
     try {
-      const response = await callGeminiWithRetry(async () => {
-        return await ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: [
-            {
-              role: "user",
-              parts: [
-                {
-                  text: `Generate floor plan for: ${userPrompt}. Plot configuration: ${JSON.stringify(
-                    plotConfig || {}
-                  )}`,
-                },
-              ],
-            },
-          ],
-          config: {
-            systemInstruction: systemPrompt,
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                projectName: { type: Type.STRING },
-                summary: { type: Type.STRING },
-                dimensions: { type: Type.STRING },
-                totalAreaM2: { type: Type.NUMBER },
-                elements: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      id: { type: Type.STRING },
-                      type: {
-                        type: Type.STRING,
-                        enum: ["room", "wall", "door", "window", "furniture", "pool"],
-                      },
-                      x1: { type: Type.NUMBER },
-                      y1: { type: Type.NUMBER },
-                      x2: { type: Type.NUMBER },
-                      y2: { type: Type.NUMBER },
-                      color: { type: Type.STRING },
-                      layer: { type: Type.NUMBER },
-                      label: { type: Type.STRING },
-                      roomType: {
-                        type: Type.STRING,
-                        enum: [
-                          "bedroom",
-                          "living",
-                          "kitchen",
-                          "bathroom",
-                          "dining",
-                          "garage",
-                          "office",
-                          "pool",
-                          "patio",
-                          "balcony",
-                          "hallway",
-                          "closet",
-                          "garden",
-                        ],
-                      },
-                      furnitureType: {
-                        type: Type.STRING,
-                        enum: [
-                          "bed_king",
-                          "bed_single",
-                          "wardrobe",
-                          "sofa_3p",
-                          "sofa_l",
-                          "armchair",
-                          "coffee_table",
-                          "tv_unit",
-                          "dining_6p",
-                          "dining_4p",
-                          "kitchen_island",
-                          "stove",
-                          "fridge",
-                          "bathtub",
-                          "toilet",
-                          "shower",
-                          "vanity",
-                          "desk",
-                          "meeting_table",
-                          "car",
-                          "suv",
-                          "plant_tree",
-                          "sun_lounger",
-                        ],
-                      },
+      const response = await generateWithFallback(ai, {
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: `Generate floor plan for: ${userPrompt}. Plot configuration: ${JSON.stringify(
+                  plotConfig || {}
+                )}`,
+              },
+            ],
+          },
+        ],
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              projectName: { type: Type.STRING },
+              summary: { type: Type.STRING },
+              dimensions: { type: Type.STRING },
+              totalAreaM2: { type: Type.NUMBER },
+              elements: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    type: {
+                      type: Type.STRING,
+                      enum: ["room", "wall", "door", "window", "furniture", "pool"],
                     },
-                    required: ["id", "type", "x1", "y1", "x2", "y2", "color", "layer"],
+                    x1: { type: Type.NUMBER },
+                    y1: { type: Type.NUMBER },
+                    x2: { type: Type.NUMBER },
+                    y2: { type: Type.NUMBER },
+                    color: { type: Type.STRING },
+                    layer: { type: Type.NUMBER },
+                    label: { type: Type.STRING },
+                    roomType: {
+                      type: Type.STRING,
+                      enum: [
+                        "bedroom",
+                        "living",
+                        "kitchen",
+                        "bathroom",
+                        "dining",
+                        "garage",
+                        "office",
+                        "pool",
+                        "patio",
+                        "balcony",
+                        "hallway",
+                        "closet",
+                        "garden",
+                      ],
+                    },
+                    furnitureType: {
+                      type: Type.STRING,
+                      enum: [
+                        "bed_king",
+                        "bed_single",
+                        "wardrobe",
+                        "sofa_3p",
+                        "sofa_l",
+                        "armchair",
+                        "coffee_table",
+                        "tv_unit",
+                        "dining_6p",
+                        "dining_4p",
+                        "kitchen_island",
+                        "stove",
+                        "fridge",
+                        "bathtub",
+                        "toilet",
+                        "shower",
+                        "vanity",
+                        "desk",
+                        "meeting_table",
+                        "car",
+                        "suv",
+                        "plant_tree",
+                        "sun_lounger",
+                      ],
+                    },
                   },
+                  required: ["id", "type", "x1", "y1", "x2", "y2", "color", "layer"],
                 },
               },
-              required: ["projectName", "summary", "dimensions", "totalAreaM2", "elements"],
             },
+            required: ["projectName", "summary", "dimensions", "totalAreaM2", "elements"],
           },
-        });
+        },
       });
 
       const rawText = stripJsonFences(response?.text || "{}");
@@ -449,14 +480,11 @@ CRITICAL RULES:
         }
       }
 
-      const response = await callGeminiWithRetry(async () => {
-        return await ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: formattedContents,
-          config: {
-            systemInstruction: ARIA_SYSTEM_INSTRUCTION,
-          },
-        });
+      const response = await generateWithFallback(ai, {
+        contents: formattedContents,
+        config: {
+          systemInstruction: ARIA_SYSTEM_INSTRUCTION,
+        },
       });
 
       const replyText = response?.text;
