@@ -93,6 +93,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [activeDropdown, setActiveDropdown] = useState<'tools' | 'project' | 'controls' | 'export' | 'account' | null>(null);
   const closeTimeoutRef = useRef<number | null>(null);
 
+  // Set when the pointer opened the menu, so that the click which follows does not close it again
+  const openedByHoverRef = useRef(false);
+
   const toggleMute = () => {
     const next = sound.toggleMute();
     setMuted(next);
@@ -108,6 +111,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       clearTimeout(closeTimeoutRef.current);
       closeTimeoutRef.current = null;
     }
+    openedByHoverRef.current = true;
     setActiveDropdown(menu);
   };
 
@@ -119,7 +123,9 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const toggleDropdown = (menu: 'tools' | 'project' | 'controls' | 'export' | 'account') => {
     sound.playClick();
-    setActiveDropdown((prev) => (prev === menu ? null : menu));
+    const openedByHover = openedByHoverRef.current;
+    openedByHoverRef.current = false;
+    setActiveDropdown((prev) => (prev === menu && !openedByHover ? null : menu));
   };
 
   return (

@@ -149,7 +149,8 @@ export function calculateBOQ(elements: CanvasElement[], currency = '$', ratePerM
 }
 
 // Vastu Shastra & Architectural Compliance Analysis
-export function analyzeVastu(elements: CanvasElement[]): VastuReport {
+// `northAngleDeg` is how far north is turned clockwise from the top of the plan (the plot setting)
+export function analyzeVastu(elements: CanvasElement[], northAngleDeg = 0): VastuReport {
   const rooms = elements.filter((el) => el.type === 'room');
   if (rooms.length === 0) {
     return {
@@ -172,11 +173,14 @@ export function analyzeVastu(elements: CanvasElement[]): VastuReport {
   const spanY = Math.max(1, maxY - minY);
 
   const getZone = (cx: number, cy: number): string => {
-    const rx = (cx - minX) / spanX;
-    const ry = (cy - minY) / spanY;
+    // Offset from the middle of the plan, turned so that "up" is true north
+    const dx = (cx - minX) / spanX - 0.5;
+    const dy = (cy - minY) / spanY - 0.5;
+    const angle = (northAngleDeg * Math.PI) / 180;
+    const rx = 0.5 + dx * Math.cos(angle) + dy * Math.sin(angle);
+    const ry = 0.5 - dx * Math.sin(angle) + dy * Math.cos(angle);
 
-    // Standard architectural compass: Top = North, Bottom = South, Left = West, Right = East
-    // (or top-left = North-West, top-right = North-East, etc.)
+    // After turning: top = North, bottom = South, left = West, right = East
     const isNorth = ry < 0.35;
     const isSouth = ry > 0.65;
     const isWest = rx < 0.35;
@@ -332,15 +336,23 @@ export function analyzeVastu(elements: CanvasElement[]): VastuReport {
   };
 }
 
+// Room names such as "KITCHEN & DINING" must be escaped, or the SVG file will not open
+const escapeXml = (value: string) =>
+  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
 // Generate SVG string for CAD/Vector export
 export function exportToSVG(elements: CanvasElement[], metadata: ProjectMetadata): string {
   let minX = 0, minY = 0, maxX = 1200, maxY = 800;
 
   if (elements.length > 0) {
-    minX = Math.min(...elements.map((e) => Math.min(e.x1, e.x2 ?? e.x1))) - 80;
-    minY = Math.min(...elements.map((e) => Math.min(e.y1, e.y2 ?? e.y1))) - 80;
-    maxX = Math.max(...elements.map((e) => Math.max(e.x1, e.x2 ?? e.x1))) + 80;
-    maxY = Math.max(...elements.map((e) => Math.max(e.y1, e.y2 ?? e.y1))) + 140;
+    // Polygons and freehand strokes keep their shape in `points`
+    const pts = elements.flatMap((e) =>
+      e.points?.length ? e.points : [{ x: e.x1, y: e.y1 }, { x: e.x2 ?? e.x1, y: e.y2 ?? e.y1 }]
+    );
+    minX = Math.min(...pts.map((p) => p.x)) - 80;
+    minY = Math.min(...pts.map((p) => p.y)) - 80;
+    maxX = Math.max(...pts.map((p) => p.x)) + 80;
+    maxY = Math.max(...pts.map((p) => p.y)) + 140;
   }
 
   const w = Math.max(600, maxX - minX);
@@ -357,6 +369,9 @@ export function exportToSVG(elements: CanvasElement[], metadata: ProjectMetadata
       .door { stroke: #f59e0b; stroke-width: 2; fill: none; }
       .window { stroke: #10b981; stroke-width: 3; }
       .furniture { stroke: #a78bfa; stroke-width: 1.5; fill: rgba(167,139,250,0.1); }
+      .pool { fill: rgba(6,182,212,0.35); stroke: #06b6d4; stroke-width: 2.5; }
+      .shape { stroke: #4fc3f7; stroke-width: 2; fill: none; }
+      .arrowhead { fill: #4fc3f7; }
       .dim { stroke: #f59e0b; stroke-width: 1; stroke-dasharray: 4,4; }
       .text-title { font-family: 'DM Mono', monospace; font-size: 11px; fill: #4fc3f7; font-weight: bold; }
       .text-label { font-family: 'DM Sans', sans-serif; font-size: 10px; fill: #e2e8f0; }
@@ -368,38 +383,94 @@ export function exportToSVG(elements: CanvasElement[], metadata: ProjectMetadata
   <rect x="${minX}" y="${minY}" width="${w}" height="${h}" class="bg" />
 `;
 
-  // Draw elements
-  elements.forEach((el) => {
-    if (el.type === 'room' && el.x2 !== undefined && el.y2 !== undefined) {
-      const rx = Math.min(el.x1, el.x2);
-      const ry = Math.min(el.y1, el.y2);
-      const rw = Math.abs(el.x2 - el.x1);
-      const rh = Math.abs(el.y2 - el.y1);
-      svg += `  <rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" class="room" />\n`;
-      if (el.label) {
-        svg += `  <text x="${rx + rw / 2}" y="${ry + rh / 2}" text-anchor="middle" dominant-baseline="middle" class="text-title">${el.label}</text>\n`;
+  // Rooms first, so that doors, windows and furniture sit on top of them
+  const ordered = [...elements].sort((a, b) => Number(b.type === 'room') - Number(a.type === 'room'));
+
+  ordered.forEach((el) => {
+    if (el.type === 'text') {
+      if (el.label) svg += `  <text x="${el.x1}" y="${el.y1}" class="text-label">${escapeXml(el.label)}</text>\n`;
+      return;
+    }
+    if (el.type === 'poly' || el.type === 'freehand') {
+      if (!el.points?.length) return;
+      const list = el.points.map((p) => `${p.x},${p.y}`).join(' ');
+      const tag = el.type === 'poly' && el.closed ? 'polygon' : 'polyline';
+      svg += `  <${tag} points="${list}" class="shape" />\n`;
+      return;
+    }
+    if (el.x2 === undefined || el.y2 === undefined) return;
+
+    const x = Math.min(el.x1, el.x2);
+    const y = Math.min(el.y1, el.y2);
+    const width = Math.abs(el.x2 - el.x1);
+    const height = Math.abs(el.y2 - el.y1);
+    const box = `x="${x}" y="${y}" width="${width}" height="${height}"`;
+    const ends = `x1="${el.x1}" y1="${el.y1}" x2="${el.x2}" y2="${el.y2}"`;
+    const dx = el.x2 - el.x1;
+    const dy = el.y2 - el.y1;
+    const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+
+    switch (el.type) {
+      case 'room':
+        svg += `  <rect ${box} class="room" />\n`;
+        if (el.label) {
+          const area = Math.round(width * PX_TO_M * height * PX_TO_M * 10) / 10;
+          svg += `  <text x="${x + 8}" y="${y + height - 20}" class="text-title">${escapeXml(el.label)}</text>\n`;
+          svg += `  <text x="${x + 8}" y="${y + height - 8}" class="text-dim">${area} m²</text>\n`;
+        }
+        break;
+      case 'pool':
+        svg += `  <rect ${box} class="pool" />\n`;
+        svg += `  <text x="${x + width / 2}" y="${y + height / 2}" text-anchor="middle" class="text-title">${escapeXml(el.label || 'SWIMMING POOL')}</text>\n`;
+        break;
+      case 'wall':
+        svg += `  <line ${ends} class="wall" />\n`;
+        break;
+      case 'door': {
+        const len = Math.max(12, Math.hypot(dx, dy));
+        svg += `  <path d="M 0 0 L 0 ${-len} A ${len} ${len} 0 0 1 ${len} 0" transform="translate(${el.x1} ${el.y1}) rotate(${angle})" class="door" />\n`;
+        break;
       }
-    } else if (el.type === 'wall' && el.x2 !== undefined && el.y2 !== undefined) {
-      svg += `  <line x1="${el.x1}" y1="${el.y1}" x2="${el.x2}" y2="${el.y2}" class="wall" />\n`;
-    } else if (el.type === 'door' && el.x2 !== undefined && el.y2 !== undefined) {
-      svg += `  <line x1="${el.x1}" y1="${el.y1}" x2="${el.x2}" y2="${el.y2}" class="door" />\n`;
-    } else if (el.type === 'window' && el.x2 !== undefined && el.y2 !== undefined) {
-      svg += `  <line x1="${el.x1}" y1="${el.y1}" x2="${el.x2}" y2="${el.y2}" class="window" />\n`;
-    } else if (el.type === 'furniture' && el.x2 !== undefined && el.y2 !== undefined) {
-      const fx = Math.min(el.x1, el.x2);
-      const fy = Math.min(el.y1, el.y2);
-      const fw = Math.abs(el.x2 - el.x1);
-      const fh = Math.abs(el.y2 - el.y1);
-      svg += `  <rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" rx="3" class="furniture" />\n`;
-    } else if (el.type === 'measure' && el.x2 !== undefined && el.y2 !== undefined) {
-      svg += `  <line x1="${el.x1}" y1="${el.y1}" x2="${el.x2}" y2="${el.y2}" class="dim" />\n`;
-    } else if (el.type === 'text' && el.label) {
-      svg += `  <text x="${el.x1}" y="${el.y1}" class="text-label">${el.label}</text>\n`;
+      case 'window':
+        svg += `  <line ${ends} class="window" />\n`;
+        break;
+      case 'furniture':
+        svg += `  <rect ${box} rx="3" class="furniture" />\n`;
+        break;
+      case 'stair':
+        svg += `  <rect ${box} class="shape" />\n`;
+        for (let i = 1; i < 8; i++) {
+          const step = y + (height / 8) * i;
+          svg += `  <line x1="${x}" y1="${step}" x2="${x + width}" y2="${step}" class="shape" />\n`;
+        }
+        break;
+      case 'circle':
+        svg += `  <ellipse cx="${x + width / 2}" cy="${y + height / 2}" rx="${Math.max(6, width / 2)}" ry="${Math.max(6, height / 2)}" class="shape" />\n`;
+        break;
+      case 'column': {
+        const cw = Math.max(12, width);
+        const ch = Math.max(12, height);
+        svg += `  <path d="M ${x} ${y} h ${cw} v ${ch} h ${-cw} z l ${cw} ${ch} M ${x + cw} ${y} l ${-cw} ${ch}" class="shape" />\n`;
+        break;
+      }
+      case 'arrow':
+        svg += `  <line ${ends} class="shape" />\n`;
+        svg += `  <path d="M 0 0 L -10 -5.5 L -10 5.5 z" transform="translate(${el.x2} ${el.y2}) rotate(${angle})" class="arrowhead" />\n`;
+        break;
+      case 'arc':
+        svg += `  <path d="M ${el.x1} ${el.y1} Q ${(el.x1 + el.x2) / 2 - dy * 0.4} ${(el.y1 + el.y2) / 2 + dx * 0.4} ${el.x2} ${el.y2}" class="shape" />\n`;
+        break;
+      case 'measure': {
+        const metres = Math.round(Math.hypot(dx, dy) * PX_TO_M * 10) / 10;
+        svg += `  <line ${ends} class="dim" />\n`;
+        svg += `  <text x="${(el.x1 + el.x2) / 2}" y="${(el.y1 + el.y2) / 2 - 4}" text-anchor="middle" class="text-dim">${metres}m</text>\n`;
+        break;
+      }
     }
   });
 
   // Title Block
-  const tbW = 280;
+  const tbW = 330;
   const tbH = 65;
   const tbX = maxX - tbW - 20;
   const tbY = maxY - tbH - 20;
@@ -409,9 +480,9 @@ export function exportToSVG(elements: CanvasElement[], metadata: ProjectMetadata
   <g id="title-block">
     <rect x="${tbX}" y="${tbY}" width="${tbW}" height="${tbH}" class="titleblock" />
     <text x="${tbX + 12}" y="${tbY + 18}" font-family="Bebas Neue, sans-serif" font-size="14" fill="#4fc3f7" letter-spacing="1.5">SS DESIGN STUDIO · SS DEVELOPMENTS</text>
-    <text x="${tbX + 12}" y="${tbY + 34}" font-family="DM Sans, sans-serif" font-size="9" fill="#94a3b8">PROJECT: ${metadata.projectName.toUpperCase()}</text>
-    <text x="${tbX + 12}" y="${tbY + 46}" font-family="DM Sans, sans-serif" font-size="8" fill="#64748b">SCALE: ${metadata.scale} | DATE: ${metadata.date}</text>
-    <text x="${tbX + 12}" y="${tbY + 57}" font-family="DM Mono, monospace" font-size="7.5" fill="#f59e0b">ARCHITECTURAL CERTIFICATION · REV ${metadata.revision}</text>
+    <text x="${tbX + 12}" y="${tbY + 34}" font-family="DM Sans, sans-serif" font-size="9" fill="#94a3b8">PROJECT: ${escapeXml(metadata.projectName.toUpperCase())}</text>
+    <text x="${tbX + 12}" y="${tbY + 46}" font-family="DM Sans, sans-serif" font-size="8" fill="#64748b">SCALE: ${escapeXml(metadata.scale)} | DATE: ${escapeXml(metadata.date)}</text>
+    <text x="${tbX + 12}" y="${tbY + 57}" font-family="DM Mono, monospace" font-size="7.5" fill="#f59e0b">ARCHITECTURAL CERTIFICATION · REV ${escapeXml(metadata.revision)}</text>
   </g>
 </svg>`;
 

@@ -27,6 +27,7 @@ interface AnalysisModalProps {
   isOpen: boolean;
   onClose: () => void;
   elements: CanvasElement[];
+  northAngleDeg: number;
   onApplyFix?: (action: AIActionCommand) => void;
 }
 
@@ -34,6 +35,7 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
   isOpen,
   onClose,
   elements,
+  northAngleDeg,
   onApplyFix,
 }) => {
   const [activeTab, setActiveTab] = useState<'audit' | 'areas' | 'materials' | 'vastu'>('audit');
@@ -53,7 +55,10 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
     () => calculateBOQ(elements, currency, 1250 * gradeMultiplier * currencyMultiplier),
     [elements, currency, gradeMultiplier, currencyMultiplier]
   );
-  const vastuReport: VastuReport = useMemo(() => analyzeVastu(elements), [elements]);
+  const vastuReport: VastuReport = useMemo(
+    () => analyzeVastu(elements, northAngleDeg),
+    [elements, northAngleDeg]
+  );
 
   // Compute detailed room area schedule
   const roomSchedules = useMemo(() => {
@@ -195,7 +200,8 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
       .map((e) => e.join(','))
       .join('\n');
 
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    // The leading mark tells Excel the file is UTF-8, so that m² and ₹ are not garbled
+    const blob = new Blob(['\uFEFF', csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = 'ss-design-studio-architectural-analysis.csv';
@@ -717,6 +723,9 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
                     </h3>
                     <p className="text-xs text-slate-400 mt-1 max-w-md font-dm-sans">
                       {vastuReport.verdict}
+                    </p>
+                    <p className="text-[10px] text-slate-500 mt-1 font-dm-mono">
+                      North angle: {northAngleDeg}° (change it in Site &amp; Plot Boundaries)
                     </p>
                   </div>
                 </div>

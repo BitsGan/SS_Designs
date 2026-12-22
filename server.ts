@@ -63,28 +63,13 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-// Helper for exponential backoff on transient Gemini errors (503, 429, 500)
-async function callGeminiWithRetry<T>(fn: () => Promise<T>, maxRetries = 2, delayMs = 600): Promise<T> {
-  let lastError: any = null;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    try {
-      return await fn();
-    } catch (err: any) {
-      lastError = err;
-      const isTransient = isTransientError(err);
-      if (!isTransient || attempt === maxRetries) {
-        throw err;
-      }
-      // Wait before retry
-      await new Promise((resolve) => setTimeout(resolve, delayMs * Math.pow(2, attempt)));
-    }
-  }
-  throw lastError;
-}
-
-// Main model first; the backup is used only when the main one is busy or rate limited
-const PRIMARY_MODEL = "gemini-4-hydrogen";
-const FALLBACK_MODEL = "gemini-3.5-flash-lite";
+// Best model first; each backup is tried only when the one before it is busy, rate limited or retired
+const MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+];
 
 function isTransientError(err: any): boolean {
   return (
@@ -105,19 +90,17 @@ async function generateWithFallback(
   ai: GoogleGenAI,
   params: Omit<Parameters<GoogleGenAI["models"]["generateContent"]>[0], "model">
 ) {
-  try {
-    return await callGeminiWithRetry(
-      () => ai.models.generateContent({ ...params, model: PRIMARY_MODEL }),
-      1
-    );
-  } catch (err: any) {
-    if (!isTransientError(err)) throw err;
-    console.warn(`${PRIMARY_MODEL} unavailable, trying ${FALLBACK_MODEL}:`, err?.message || err);
-    return await callGeminiWithRetry(
-      () => ai.models.generateContent({ ...params, model: FALLBACK_MODEL }),
-      1
-    );
+  let lastError: any = null;
+  for (const model of MODELS) {
+    try {
+      return await ai.models.generateContent({ ...params, model });
+    } catch (err: any) {
+      if (!isTransientError(err) && err?.status !== 404) throw err;
+      lastError = err;
+      console.warn(`${model} unavailable:`, err?.message || err);
+    }
   }
+  throw lastError;
 }
 
 // Public Firebase project ID (same value as firebase-applet-config.json)
@@ -247,6 +230,7 @@ Evaluate specifically:
 4. Ergonomics & Furniture Pathways: Are beds, sofas, and dining sets maintaining at least 750-900mm walking clearance?
 5. Privacy & Acoustic Zoning: Are bedrooms separated from noisy kitchen/garage/entertainment zones?
 
+Refer to rooms and doors by their names (for example "the kitchen"), never by element IDs.
 Return a JSON array of architectural audit issues.`;
 
     try {

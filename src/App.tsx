@@ -1346,6 +1346,7 @@ export default function App() {
             isOpen={isAnalysisModalOpen}
             onClose={() => setIsAnalysisModalOpen(false)}
             elements={elements}
+            northAngleDeg={plotConfig.northAngleDeg}
             onApplyFix={handleExecuteAIAction}
           />
         )}
