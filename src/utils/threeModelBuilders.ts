@@ -5,7 +5,7 @@ import { ROOM_STYLE_MAP, FLOORING_MATERIALS, WALL_TYPE_CONFIG, resolveElementFlo
 export interface ModelBuilderContext {
   scene: THREE.Scene;
   isRealistic: boolean;
-  scale: number; // 0.02
+  scale: number; // metres per plan pixel
   wallHeight: number;
   holoEdges: THREE.LineSegments[];
   showRoomLabels?: boolean;
@@ -754,7 +754,7 @@ export function create3DRoomElement(
 
         const roomIcon = roomTheme?.icon || '🏠';
         const roomName = (el.label || roomTheme?.label || el.roomType || 'ROOM').toUpperCase();
-        const areaM2 = (rw * d * 6.25).toFixed(1); // 1 CAD meter ≈ 2.5 real meters
+        const areaM2 = (rw * d).toFixed(1);
         const areaSqFt = (parseFloat(areaM2) * 10.764).toFixed(0);
         const fInfo = FLOORING_MATERIALS[flooringType];
 
@@ -772,7 +772,7 @@ export function create3DRoomElement(
         // Level indicator
         c2d.font = '16px "DM Mono", monospace';
         c2d.fillStyle = '#94a3b8';
-        c2d.fillText(`LEVEL ${floorLevel}  •  ${(rw * 2.5).toFixed(1)}m × ${(d * 2.5).toFixed(1)}m`, 256, 118);
+        c2d.fillText(`LEVEL ${floorLevel}  •  ${rw.toFixed(1)}m × ${d.toFixed(1)}m`, 256, 118);
       }
 
       const badgeTexture = new THREE.CanvasTexture(canvas);

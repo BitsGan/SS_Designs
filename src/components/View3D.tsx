@@ -120,6 +120,30 @@ export const View3D: React.FC<View3DProps> = ({
     };
   }, []);
 
+  // Each walkthrough starts inside the largest room, looking down its longer side
+  useEffect(() => {
+    if (!isWalkthrough) return;
+    const area = (e: CanvasElement) => Math.abs(((e.x2 ?? e.x1) - e.x1) * ((e.y2 ?? e.y1) - e.y1));
+    const rooms = elements
+      .filter((e) => e.type === 'room' && e.x2 !== undefined && e.y2 !== undefined)
+      .filter((e) => selectedFloorLevel === 'all' || (e.floorLevel || 0) === selectedFloorLevel)
+      .sort((a, b) => area(b) - area(a));
+    const room = rooms.find((e) => e.roomType !== 'garage') ?? rooms[0];
+    if (!room) return;
+    const w = Math.abs(room.x2! - room.x1) * 0.05;
+    const d = Math.abs(room.y2! - room.y1) * 0.05;
+    const cx = ((room.x1 + room.x2!) / 2 - 400) * 0.05;
+    const cz = ((room.y1 + room.y2!) / 2 - 300) * 0.05;
+    const alongX = w >= d;
+    playerPosRef.current = {
+      x: alongX ? cx + w * 0.38 : cx,
+      y: 1.68,
+      z: alongX ? cz : cz + d * 0.38,
+    };
+    playerRotRef.current = { yaw: alongX ? Math.PI / 2 : 0, pitch: -0.12 };
+    // Only on entering: editing the plan must not move the walker
+  }, [isWalkthrough]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -184,6 +208,12 @@ export const View3D: React.FC<View3DProps> = ({
     sunLight.castShadow = isRealistic;
     sunLight.shadow.mapSize.width = 2048;
     sunLight.shadow.mapSize.height = 2048;
+    // Cover the whole plot; the default shadow box is only 10m wide
+    sunLight.shadow.camera.left = sunLight.shadow.camera.bottom = -30;
+    sunLight.shadow.camera.right = sunLight.shadow.camera.top = 30;
+    sunLight.shadow.camera.far = 120;
+    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.normalBias = 0.03;
     sunLight.shadow.bias = -0.0001;
     scene.add(sunLight);
 
@@ -205,7 +235,7 @@ export const View3D: React.FC<View3DProps> = ({
       scene.add(ground);
     }
 
-    const scale = 0.02; // CAD scale
+    const scale = 0.05; // 20px on the plan = 1m, the same unit as the plot, furniture and eye height
     const holoEdges: THREE.LineSegments[] = [];
 
     // Context for modular 3D builders
@@ -285,6 +315,17 @@ export const View3D: React.FC<View3DProps> = ({
     }
 
     applyRenderStyle3D(scene, renderStyle);
+
+    // Orbit around the middle of the house, far enough back to see all of it
+    const house = new THREE.Box3();
+    elements.forEach((el) => {
+      if (el.x2 === undefined || el.y2 === undefined) return;
+      house.expandByPoint(new THREE.Vector3((el.x1 - 400) * scale, 0, (el.y1 - 300) * scale));
+      house.expandByPoint(new THREE.Vector3((el.x2 - 400) * scale, 0, (el.y2 - 300) * scale));
+    });
+    const houseCentre = house.isEmpty() ? new THREE.Vector3() : house.getCenter(new THREE.Vector3());
+    const houseSize = house.isEmpty() ? new THREE.Vector3() : house.getSize(new THREE.Vector3());
+    const fit = Math.max(1, (Math.max(houseSize.x, houseSize.z) * 0.8) / 8);
 
     // Pointer Drag & Mouse Look Controls with 3D Raycasting Interaction
     let mouseDownPos = { x: 0, y: 0 };
@@ -432,14 +473,14 @@ export const View3D: React.FC<View3DProps> = ({
 
         const radX = (rotX * Math.PI) / 180;
         const rY = currentRotYRef.current;
-        const z = (zoom || 8) * wheelScaleRef.current;
+        const z = (zoom || 8) * fit * wheelScaleRef.current;
 
         camera.position.set(
-          Math.sin(rY) * z * 1.2,
+          houseCentre.x + Math.sin(rY) * z * 1.2,
           z * Math.sin(radX) + z * 0.3 + 1,
-          Math.cos(rY) * z * 1.2
+          houseCentre.z + Math.cos(rY) * z * 1.2
         );
-        camera.lookAt(0, 1, 0);
+        camera.lookAt(houseCentre.x, 1, houseCentre.z);
       }
 
       if (isWalkthrough && camera.fov !== walkFovRef.current) {
@@ -757,7 +798,7 @@ export const View3D: React.FC<View3DProps> = ({
               <div
                 className="absolute w-3 h-3 bg-emerald-400 rounded-full shadow-lg flex items-center justify-center transition-transform"
                 style={{
-                  transform: `translate(${radarPos.x * 4}px, ${radarPos.z * 4}px) rotate(${radarPos.angle}deg)`,
+                  transform: `translate(${Math.max(-26, Math.min(26, radarPos.x * 1.5))}px, ${Math.max(-26, Math.min(26, radarPos.z * 1.5))}px) rotate(${radarPos.angle}deg)`,
                 }}
               >
                 <div className="w-0 h-0 border-l-[3px] border-l-transparent border-r-[3px] border-r-transparent border-b-[6px] border-b-white -translate-y-2" />
