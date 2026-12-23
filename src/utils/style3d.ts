@@ -59,6 +59,12 @@ export function applyRenderStyle3D(scene: THREE.Scene, style: RenderStyle) {
   });
 
   meshes.forEach((mesh) => {
+    // Drawn solid, the setback tint would bury the house; its outline is a separate line and stays
+    if (mesh.userData.isGuide) {
+      mesh.visible = false;
+      return;
+    }
+
     // The site ground plane would cover the drawing in line styles
     const size = (mesh.geometry as THREE.PlaneGeometry).parameters?.width;
     if (mesh.geometry.type === 'PlaneGeometry' && size === 120) {

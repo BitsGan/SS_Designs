@@ -1642,6 +1642,8 @@ export function create3DSetbackBoundary(
   });
   const fenceFill = new THREE.Mesh(fenceGeo, fillMat);
   fenceFill.position.set(bcx, fenceH / 2, bcz);
+  // A see-through tint, not part of the building: the line styles must not paint it solid
+  fenceFill.userData.isGuide = true;
 
   group.add(fenceEdges, fenceFill);
   return group;
