@@ -32,6 +32,7 @@ interface AuthPagesProps {
   onChangeMode: (mode: AuthMode) => void;
   onSuccess: () => void;
   onContinueAsGuest?: () => void;
+  notice?: string | null;
 }
 
 function mapFirebaseAuthError(err: unknown): string {
@@ -50,7 +51,7 @@ function mapFirebaseAuthError(err: unknown): string {
     case 'auth/user-not-found':
     case 'auth/wrong-password':
     case 'auth/invalid-credential':
-      return 'Invalid email or password. Please check your credentials and try again.';
+      return 'Email or password did not match. If you have ever used Continue with Google with this email, sign in with Google, or use Forgot password to set a new password.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment before trying again.';
     case 'auth/popup-closed-by-user':
@@ -90,6 +91,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
   onChangeMode,
   onSuccess,
   onContinueAsGuest,
+  notice,
 }) => {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -312,6 +314,10 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
           </div>
 
           {/* Error / Info Alerts */}
+          {notice && !errorMsg && !infoMsg && (
+            <div className="p-3 rounded-xl bg-[#111c33] ring-1 ring-[#1e3a5f] text-[#4fc3f7] text-xs">{notice}</div>
+          )}
+
           {errorMsg && (
             <div className="p-3 rounded-xl bg-red-950/50 ring-1 ring-red-500/40 text-red-200 text-xs flex items-start gap-2.5 leading-relaxed">
               <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />

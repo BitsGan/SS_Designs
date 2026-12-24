@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense, lazy } from 'react';
 import {
   CanvasElement,
   ToolType,
@@ -21,13 +21,14 @@ import { Canvas2D } from './components/Canvas2D';
 import { RightPanel } from './components/RightPanel';
 import { StatusBar } from './components/StatusBar';
 import { CollapsibleBar, HiddenBarTabs } from './components/CollapsibleBar';
-import { CinematicIntro } from './components/CinematicIntro';
+import { HomePage } from './components/HomePage';
+import { useAutoSave } from './utils/useAutoSave';
 import { AuthPages, AuthMode } from './components/AuthPages';
 import { CloudProjectsModal } from './components/CloudProjectsModal';
 import { PanelLeftOpen, Loader2, MailWarning } from 'lucide-react';
 import { onAuthStateChanged, sendEmailVerification, signOut, User } from 'firebase/auth';
 import { auth, testConnection } from './firebase';
-import { CloudProjectRecord, loadUserProjects, saveProjectToCloud, syncUserProfile } from './services/firebaseService';
+import { CloudProjectRecord, syncUserProfile } from './services/firebaseService';
 
 // Lazy-load heavy views, modals, and auxiliary controls to optimize initial bundle size
 const View3D = lazy(() => import('./components/View3D').then((m) => ({ default: m.View3D })));
@@ -173,6 +174,7 @@ export default function App() {
   // Elements & Undo History
   const [elements, setElements] = useState<CanvasElement[]>([]);
   const [history, setHistory] = useState<string[]>([]);
+  const sampleDraftRef = useRef<CanvasElement[]>([]);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
 
   // 3D View Parameters
@@ -200,10 +202,10 @@ export default function App() {
     const p = window.location.pathname.toLowerCase();
     return p.includes('login') || p.includes('register');
   });
-  const [guestMode, setGuestMode] = useState<boolean>(false);
+  const [showHome, setShowHome] = useState<boolean>(() => window.location.pathname === '/');
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [isCloudModalOpen, setIsCloudModalOpen] = useState<boolean>(false);
   const [currentCloudProjectId, setCurrentCloudProjectId] = useState<string | null>(null);
-  const [cloudSaving, setCloudSaving] = useState<boolean>(false);
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
 
   // Custom React Dialog State (avoids window.prompt / window.confirm in iframe)
@@ -219,7 +221,10 @@ export default function App() {
       setAuthReady(true);
       if (firebaseUser) {
         setShowAuthScreen(false);
-        setGuestMode(false);
+        setAuthNotice(null);
+        if (/^\/(login|register)/.test(window.location.pathname)) {
+          window.history.replaceState({}, '', '/studio');
+        }
         const providerId =
           firebaseUser.providerData.some((p) => p.providerId === 'google.com')
             ? 'google.com'
@@ -232,23 +237,24 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Sync browser back/forward for /login and /register
+  // Sync browser back/forward for /, /studio, /login and /register
   useEffect(() => {
     const onPopState = () => {
       const p = window.location.pathname.toLowerCase();
+      setShowHome(p === '/');
       if (p.includes('register')) {
         setAuthView('register');
         setShowAuthScreen(true);
       } else if (p.includes('login')) {
         setAuthView('login');
         setShowAuthScreen(true);
-      } else if (user || guestMode) {
+      } else {
         setShowAuthScreen(false);
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [user, guestMode]);
+  }, []);
 
   const navigateAuthMode = useCallback((mode: AuthMode) => {
     setAuthView(mode);
@@ -261,56 +267,59 @@ export default function App() {
 
   const exitAuthToStudio = useCallback(() => {
     setShowAuthScreen(false);
-    if (window.location.pathname === '/login' || window.location.pathname === '/register') {
-      window.history.pushState({}, '', '/');
+    setShowHome(false);
+    setAuthNotice(null);
+    if (window.location.pathname !== '/studio') {
+      window.history.pushState({}, '', '/studio');
     }
   }, []);
+
+  // Saving, exporting and sharing need an account; drawing does not
+  const requireAuth = (reason: string) => {
+    if (user) return true;
+    setAuthNotice(reason);
+    setShowHome(false);
+    navigateAuthMode('login');
+    return false;
+  };
 
   const handleSignOut = async () => {
     sound.playClick();
     await signOut(auth);
+    // Do not leave this account's plan on screen for whoever signs in next
     setCurrentCloudProjectId(null);
-    setGuestMode(false);
+    setElements(sampleDraftRef.current);
+    setProjectMetadata(INITIAL_METADATA);
+    setLayers(INITIAL_LAYERS);
+    setPlotConfig(INITIAL_PLOT_CONFIG);
+    setHistory([]);
+    setSelectedElementId(null);
     navigateAuthMode('login');
   };
 
-  // Load most recent cloud project once verified user signs in (if canvas still has default draft or unchanged)
-  useEffect(() => {
-    if (!user || !user.emailVerified) return;
-    let cancelled = false;
-    loadUserProjects(user.uid)
-      .then((list) => {
-        if (cancelled || list.length === 0) return;
-        // Keep current canvas if user already edited, otherwise pre-bind latest cloud id only on user open
-      })
-      .catch((err) => console.warn('Cloud list note:', err));
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
+  const saveStatus = useAutoSave({
+    user,
+    metadata: projectMetadata,
+    elements,
+    layers,
+    plotConfig,
+    cloudId: currentCloudProjectId,
+    onCloudId: setCurrentCloudProjectId,
+    onRestore: (draft) => {
+      setElements(draft.elements);
+      setLayers(draft.layers);
+      setPlotConfig(draft.plotConfig);
+      setProjectMetadata(draft.metadata);
+      setCurrentCloudProjectId(draft.cloudId);
+    },
+  });
 
-  // Debounced auto-save to Firestore when editing an already-linked cloud project
-  useEffect(() => {
-    if (!user || !user.emailVerified || !currentCloudProjectId) return;
-    const timer = window.setTimeout(async () => {
-      try {
-        setCloudSaving(true);
-        await saveProjectToCloud(
-          user,
-          projectMetadata,
-          elements,
-          layers,
-          plotConfig,
-          currentCloudProjectId
-        );
-      } catch (err) {
-        console.warn('Auto-save skipped:', err);
-      } finally {
-        setCloudSaving(false);
-      }
-    }, 2500);
-    return () => clearTimeout(timer);
-  }, [user, currentCloudProjectId, projectMetadata, elements, layers, plotConfig]);
+  // Airflow drives the moving 3D view, so switching it off also stops the camera turning
+  const handleChangeSolarState = (updater: (prev: SolarVentilationState) => SolarVentilationState) => {
+    const next = updater(solarState);
+    if (next.showAirflowStreams !== solarState.showAirflowStreams) setAutoRotate(next.showAirflowStreams);
+    setSolarState(next);
+  };
 
   // Save current state into history
   const saveHistory = useCallback(() => {
@@ -513,6 +522,7 @@ export default function App() {
       },
     ];
 
+    sampleDraftRef.current = initialDraft;
     setElements(initialDraft);
   }, []);
 
@@ -669,6 +679,7 @@ export default function App() {
   // Load Template from library
   const handleSelectTemplate = (template: TemplateProject) => {
     saveHistory();
+    setCurrentCloudProjectId(null);
     setElements(template.elements);
     setSelectedElementId(null);
     setProjectMetadata((prev) => ({
@@ -732,6 +743,7 @@ export default function App() {
 
   // Export High-Res PNG with Certified Title Block
   const handleExportPNG = () => {
+    if (!requireAuth('Sign in to export your plan.')) return;
     const canvas = document.querySelector('canvas') as HTMLCanvasElement;
     if (canvas) {
       const dataUrl = exportHighResPNG(canvas, projectMetadata, 2);
@@ -745,6 +757,7 @@ export default function App() {
 
   // Export Scalable Vector SVG for CAD
   const handleExportSVG = () => {
+    if (!requireAuth('Sign in to export your plan.')) return;
     const svgContent = exportToSVG(elements, projectMetadata);
     const blob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
     const link = document.createElement('a');
@@ -972,6 +985,17 @@ export default function App() {
     return Math.round(canvasSnapshot.totalAreaM2 * 1.18 * 10) / 10;
   }, [canvasSnapshot.totalAreaM2]);
 
+  if (showHome) {
+    return (
+      <HomePage
+        onStart={() => {
+          sound.playClick();
+          exitAuthToStudio();
+        }}
+      />
+    );
+  }
+
   if (!authReady) {
     return (
       <div className="h-screen w-screen bg-[#0d1117] text-slate-200 flex items-center justify-center font-dm-mono text-xs gap-2.5">
@@ -981,25 +1005,20 @@ export default function App() {
     );
   }
 
-  if (showAuthScreen || (!user && !guestMode)) {
+  if (showAuthScreen) {
     return (
       <AuthPages
         mode={authView}
         onChangeMode={navigateAuthMode}
         onSuccess={exitAuthToStudio}
-        onContinueAsGuest={() => {
-          setGuestMode(true);
-          exitAuthToStudio();
-        }}
+        onContinueAsGuest={exitAuthToStudio}
+        notice={authNotice}
       />
     );
   }
 
   return (
     <div className="flex flex-col h-screen w-screen bg-[#0d1117] overflow-hidden select-none font-dm-sans text-slate-100">
-      {/* Intro Overlay */}
-      <CinematicIntro />
-
       {/* Email verification reminder for newly registered email/password accounts */}
       {user && !user.emailVerified && (
         <div className="bg-amber-950/70 px-4 py-1.5 text-[11px] font-dm-sans text-amber-200 flex items-center justify-between gap-3 shrink-0 z-30">
@@ -1090,7 +1109,7 @@ export default function App() {
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           user={user}
-          cloudSaving={cloudSaving}
+          cloudSaving={saveStatus === 'saving'}
           onOpenCloudProjects={() => setIsCloudModalOpen(true)}
           onOpenAuth={(mode) => navigateAuthMode(mode)}
           onSignOut={handleSignOut}
@@ -1104,7 +1123,7 @@ export default function App() {
           <CollapsibleBar label="Solar bar" onHide={() => setIsSolarBarHidden(true)}>
             <SolarVentilationBar
               solarState={solarState}
-              onChangeSolarState={setSolarState}
+              onChangeSolarState={handleChangeSolarState}
               northAngleDeg={plotConfig.northAngleDeg}
             />
           </CollapsibleBar>
@@ -1303,6 +1322,8 @@ export default function App() {
         itemCount={elements.length}
         snapEnabled={snapEnabled}
         gestureActive={gestureActive}
+        saveStatus={saveStatus}
+        onSignInToSave={() => requireAuth('Sign in to save your plan.')}
       />
 
       {/* Modals wrapped in Suspense and conditionally rendered */}
@@ -1315,6 +1336,7 @@ export default function App() {
             onUpdatePlotConfig={setPlotConfig}
             onApplyPlan={(newElements, name) => {
               saveHistory();
+              setCurrentCloudProjectId(null);
               setElements(newElements);
               setSelectedElementId(null);
               setProjectMetadata((prev) => ({ ...prev, projectName: name }));
@@ -1348,6 +1370,7 @@ export default function App() {
             elements={elements}
             northAngleDeg={plotConfig.northAngleDeg}
             onApplyFix={handleExecuteAIAction}
+            canExport={() => requireAuth('Sign in to export or share your plan.')}
           />
         )}
 
@@ -1371,6 +1394,9 @@ export default function App() {
         layers={layers}
         plotConfig={plotConfig}
         onSavedProject={(id) => setCurrentCloudProjectId(id)}
+        onDeletedProject={(id) => {
+          if (id === currentCloudProjectId) setCurrentCloudProjectId(null);
+        }}
         onLoadProject={(rec: CloudProjectRecord) => {
           saveHistory();
           setElements(rec.elements);

@@ -33,6 +33,7 @@ interface CloudProjectsModalProps {
   plotConfig: PlotConfiguration;
   onLoadProject: (record: CloudProjectRecord) => void;
   onSavedProject: (projectId: string) => void;
+  onDeletedProject: (id: string) => void;
   onOpenAuth: () => void;
   onRefreshUser: () => Promise<void>;
 }
@@ -48,6 +49,7 @@ export const CloudProjectsModal: React.FC<CloudProjectsModalProps> = ({
   plotConfig,
   onLoadProject,
   onSavedProject,
+  onDeletedProject,
   onOpenAuth,
   onRefreshUser,
 }) => {
@@ -115,6 +117,7 @@ export const CloudProjectsModal: React.FC<CloudProjectsModalProps> = ({
     setErrorMsg(null);
     try {
       await deleteCloudProject(projectId);
+      onDeletedProject(projectId);
       sound.playDelete();
       setProjects((prev) => prev.filter((p) => p.id !== projectId));
     } catch (err: any) {

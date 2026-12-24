@@ -136,9 +136,10 @@ export async function saveProjectToCloud(
     throw new Error('Please verify your email address before saving projects to the cloud.');
   }
 
+  const isExisting = !!existingProjectId && /^[a-zA-Z0-9_-]{1,128}$/.test(existingProjectId);
   const sanitizedId =
-    existingProjectId && /^[a-zA-Z0-9_-]{1,128}$/.test(existingProjectId)
-      ? existingProjectId
+    isExisting
+      ? existingProjectId!
       : `proj_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   const boundedElements = stripUndefined(elements.slice(0, 500));
@@ -162,8 +163,7 @@ export async function saveProjectToCloud(
 
   const projRef = doc(db, 'projects', sanitizedId);
   try {
-    const snap = await getDoc(projRef);
-    if (snap.exists()) {
+    if (isExisting && (await getDoc(projRef)).exists()) {
       const { ownerId: _ignoredOwner, ...updatableFields } = projectData;
       await updateDoc(projRef, updatableFields);
     } else {

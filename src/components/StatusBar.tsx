@@ -1,5 +1,6 @@
 import React from 'react';
 import { ToolType } from '../types';
+import { SaveStatus } from '../utils/useAutoSave';
 
 interface StatusBarProps {
   currentTool: ToolType;
@@ -8,7 +9,17 @@ interface StatusBarProps {
   itemCount: number;
   snapEnabled: boolean;
   gestureActive: boolean;
+  saveStatus: SaveStatus;
+  onSignInToSave: () => void;
 }
+
+const SAVE_LABELS: Record<Exclude<SaveStatus, 'signed-out'>, [string, string]> = {
+  ready: ['ON', 'text-slate-300'],
+  saving: ['SAVING…', 'text-amber-400'],
+  saved: ['SAVED', 'text-emerald-400'],
+  local: ['SAVED ON THIS DEVICE', 'text-emerald-400'],
+  error: ['CLOUD SAVE FAILED', 'text-red-400'],
+};
 
 export const StatusBar: React.FC<StatusBarProps> = ({
   currentTool,
@@ -17,6 +28,8 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   itemCount,
   snapEnabled,
   gestureActive,
+  saveStatus,
+  onSignInToSave,
 }) => {
   return (
     <footer className="h-9 bg-[#0a0f1a] flex items-center px-4 sm:px-6 gap-2.5 shrink-0 select-none text-[11px] font-dm-mono text-slate-400 z-30 overflow-x-auto custom-scrollbar">
@@ -50,6 +63,17 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         <span className={gestureActive ? 'text-[#10b981] font-semibold' : 'text-slate-400'}>
           {gestureActive ? 'ON' : 'OFF'}
         </span>
+      </div>
+
+      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#111827] shadow-sm shrink-0">
+        <span className="text-slate-500 font-medium">AUTO SAVE:</span>
+        {saveStatus === 'signed-out' ? (
+          <button type="button" onClick={onSignInToSave} className="text-[#4fc3f7] font-semibold hover:underline cursor-pointer">
+            SIGN IN
+          </button>
+        ) : (
+          <span className={`font-semibold ${SAVE_LABELS[saveStatus][1]}`}>{SAVE_LABELS[saveStatus][0]}</span>
+        )}
       </div>
 
       <div className="ml-auto flex items-center gap-2 text-slate-400 text-xs font-dm-sans shrink-0 pl-3">

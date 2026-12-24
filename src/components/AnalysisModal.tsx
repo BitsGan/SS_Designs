@@ -29,6 +29,7 @@ interface AnalysisModalProps {
   elements: CanvasElement[];
   northAngleDeg: number;
   onApplyFix?: (action: AIActionCommand) => void;
+  canExport: () => boolean;
 }
 
 export const AnalysisModal: React.FC<AnalysisModalProps> = ({
@@ -37,6 +38,7 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
   elements,
   northAngleDeg,
   onApplyFix,
+  canExport,
 }) => {
   const [activeTab, setActiveTab] = useState<'audit' | 'areas' | 'materials' | 'vastu'>('audit');
   const [currency, setCurrency] = useState<string>('$');
@@ -154,6 +156,7 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
   if (!isOpen) return null;
 
   const handleCopySummary = () => {
+    if (!canExport()) return;
     const lines = [
       `SS DESIGN STUDIO · ARCHITECTURAL TAKEOFF & AUDIT REPORT`,
       `Built-up Area: ${totalBuiltUpAreaM2} m² (${Math.round(totalBuiltUpAreaM2 * 10.764)} sq ft)`,
@@ -176,6 +179,7 @@ export const AnalysisModal: React.FC<AnalysisModalProps> = ({
   };
 
   const handleDownloadCSV = () => {
+    if (!canExport()) return;
     const csvContent = [
       ['Room / Item Description', 'Length (m)', 'Width (m)', 'Area (m²)', 'Area (sq ft)'],
       ...roomSchedules.map((r) => [

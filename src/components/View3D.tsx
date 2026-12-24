@@ -43,6 +43,8 @@ import {
 } from '../utils/threeModelBuilders';
 import { ROOM_STYLE_MAP, FLOORING_MATERIALS, WALL_TYPE_CONFIG } from '../utils/floorAndWallUtils';
 
+import { createAirflow } from '../utils/airflow';
+
 interface View3DProps {
   elements: CanvasElement[];
   rotX: number;
@@ -205,7 +207,7 @@ export const View3D: React.FC<View3DProps> = ({
     const sunElevation = Math.sin(sunProgress * Math.PI) * 25 + 5;
     const sunAzimuth = (sunProgress * Math.PI) - Math.PI / 2;
     sunLight.position.set(Math.cos(sunAzimuth) * 35, sunElevation, Math.sin(sunAzimuth) * 35);
-    sunLight.castShadow = isRealistic;
+    sunLight.castShadow = isRealistic && solarState?.showShadows !== false;
     sunLight.shadow.mapSize.width = 2048;
     sunLight.shadow.mapSize.height = 2048;
     // Cover the whole plot; the default shadow box is only 10m wide
@@ -326,6 +328,12 @@ export const View3D: React.FC<View3DProps> = ({
     const houseCentre = house.isEmpty() ? new THREE.Vector3() : house.getCenter(new THREE.Vector3());
     const houseSize = house.isEmpty() ? new THREE.Vector3() : house.getSize(new THREE.Vector3());
     const fit = Math.max(1, (Math.max(houseSize.x, houseSize.z) * 0.8) / 8);
+
+    // Wind streaks blowing across the plot, only while Airflow is on
+    const airflow = solarState?.showAirflowStreams
+      ? createAirflow(houseCentre, houseSize, wallHeight, solarState.windDirectionDeg + (plotConfig?.northAngleDeg || 0), solarState.windSpeedKmh)
+      : null;
+    if (airflow) scene.add(airflow.object);
 
     // Pointer Drag & Mouse Look Controls with 3D Raycasting Interaction
     let mouseDownPos = { x: 0, y: 0 };
@@ -488,6 +496,7 @@ export const View3D: React.FC<View3DProps> = ({
         camera.updateProjectionMatrix();
       }
 
+      airflow?.update(t);
       renderer.render(scene, camera);
     };
 

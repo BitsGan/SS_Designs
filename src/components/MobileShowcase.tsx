@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { motion } from 'motion/react';
 import { Monitor, X } from 'lucide-react';
 
 // Shown on phones instead of the studio: a notice plus a guided tour of the desktop app
@@ -161,15 +162,22 @@ export const MobileShowcase: React.FC = () => {
             {chapter.pages.map((p) => {
               const i = PAGES.indexOf(p);
               return (
-                <article key={p.title} className="rounded-2xl border border-[#1e293b] bg-[#111827] overflow-hidden">
-                  <button type="button" onClick={() => setZoomed(p.image)} className="block w-full">
+                <motion.article
+                  key={p.title}
+                  initial={{ opacity: 0, y: 48, rotateX: 18, transformPerspective: 800 }}
+                  whileInView={{ opacity: 1, y: 0, rotateX: 0, transformPerspective: 800 }}
+                  viewport={{ once: false, amount: 0.25 }}
+                  transition={{ duration: 0.6, ease: 'easeOut' }}
+                  className="rounded-2xl border border-[#1e293b] bg-[#111827] overflow-hidden"
+                >
+                  <button type="button" onClick={() => setZoomed(p.image)} className="block w-full overflow-hidden">
                     <img
                       src={p.image}
                       alt={`${p.title} on desktop`}
                       width={1280}
                       height={720}
                       loading={i > 1 ? 'lazy' : 'eager'}
-                      className="w-full h-auto"
+                      className="guide-motion w-full h-auto"
                     />
                   </button>
                   <div className="p-4">
@@ -179,7 +187,7 @@ export const MobileShowcase: React.FC = () => {
                     <h3 className="mt-1 text-lg font-bold">{p.title}</h3>
                     <p className="mt-1 text-sm leading-relaxed text-slate-400">{p.text}</p>
                   </div>
-                </article>
+                </motion.article>
               );
             })}
           </section>
