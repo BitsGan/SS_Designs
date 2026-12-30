@@ -270,8 +270,8 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
         </div>
       </div>
 
-      {/* Right Auth Form Column */}
-      <div className="relative z-10 flex-1 flex items-center justify-center p-6 sm:p-10">
+      {/* Right Auth Form Column; comes first when the columns stack, so the login shows without scrolling */}
+      <div className="relative z-10 order-first lg:order-none flex-1 flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-md bg-[#111827]/95 ring-1 ring-[#1e3a5f] rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6">
           {/* Mode Switcher Tabs */}
           <div className="flex bg-[#0a0f1d] p-1 rounded-xl ring-1 ring-[#1e293b]">
