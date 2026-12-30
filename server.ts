@@ -186,6 +186,9 @@ const PORT = 3000;
 
   app.use(express.json({ limit: "10mb" }));
 
+  // Vite's hot reload uses a WebSocket on its own port; allow it in development only.
+  const devConnectSrc = process.env.NODE_ENV !== "production" ? " ws://*:24678" : "";
+
   // Security headers middleware
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -195,7 +198,7 @@ const PORT = 3000;
     res.setHeader("Permissions-Policy", "camera=(self), microphone=(self)");
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: mediastream:; connect-src 'self' https: data: blob:; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self';"
+      `default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: mediastream:; connect-src 'self' https: data: blob:${devConnectSrc}; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self';`
     );
     next();
   });

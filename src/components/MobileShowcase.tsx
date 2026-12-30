@@ -11,7 +11,7 @@ const CHAPTERS = [
       {
         image: '/guide/signin.webp',
         title: 'Get started in seconds',
-        text: 'Sign in with Google or email, or continue as a guest and start right away.',
+        text: 'Sign in with Google or email to open the studio.',
       },
       {
         image: '/guide/templates.webp',

@@ -274,7 +274,7 @@ export default function App() {
     }
   }, []);
 
-  // Saving, exporting and sharing need an account; drawing does not
+  // Saving, exporting and sharing need an account
   const requireAuth = (reason: string) => {
     if (user) return true;
     setAuthNotice(reason);
@@ -990,7 +990,12 @@ export default function App() {
       <HomePage
         onStart={() => {
           sound.playClick();
-          exitAuthToStudio();
+          if (user) {
+            exitAuthToStudio();
+          } else {
+            setShowHome(false);
+            navigateAuthMode('login');
+          }
         }}
       />
     );
@@ -1005,13 +1010,13 @@ export default function App() {
     );
   }
 
-  if (showAuthScreen) {
+  // The studio needs an account, including when /studio is opened directly
+  if (showAuthScreen || !user) {
     return (
       <AuthPages
         mode={authView}
         onChangeMode={navigateAuthMode}
         onSuccess={exitAuthToStudio}
-        onContinueAsGuest={exitAuthToStudio}
         notice={authNotice}
       />
     );

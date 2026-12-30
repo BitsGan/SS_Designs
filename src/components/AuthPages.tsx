@@ -31,7 +31,6 @@ interface AuthPagesProps {
   mode: AuthMode;
   onChangeMode: (mode: AuthMode) => void;
   onSuccess: () => void;
-  onContinueAsGuest?: () => void;
   notice?: string | null;
 }
 
@@ -90,7 +89,6 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
   mode,
   onChangeMode,
   onSuccess,
-  onContinueAsGuest,
   notice,
 }) => {
   const [fullName, setFullName] = useState('');
@@ -476,7 +474,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
             </button>
           </form>
 
-          {/* Footer mode switch + optional guest studio access */}
+          {/* Footer mode switch */}
           <div className="pt-2 space-y-2.5 text-center">
             <p className="text-xs text-slate-400">
               {isRegister ? 'Already have an account?' : "Don't have an account yet?"}{' '}
@@ -488,19 +486,6 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
                 {isRegister ? 'Sign In' : 'Register'}
               </button>
             </p>
-
-            {onContinueAsGuest && (
-              <button
-                type="button"
-                onClick={() => {
-                  sound.playClick();
-                  onContinueAsGuest();
-                }}
-                className="text-[11px] font-dm-mono text-slate-500 hover:text-slate-300 underline cursor-pointer"
-              >
-                Continue to Studio as Guest (local draft only)
-              </button>
-            )}
           </div>
         </div>
       </div>
